@@ -1,5 +1,8 @@
-from sqlalchemy import MetaData
-from sqlalchemy.orm import DeclarativeBase
+from datetime import datetime
+from typing import Annotated
+
+from sqlalchemy import BigInteger, DateTime, Identity, MetaData, func
+from sqlalchemy.orm import DeclarativeBase, mapped_column
 
 # Deterministic constraint names keep migrations reviewable and downgrades reliable.
 NAMING_CONVENTION = {
@@ -13,3 +16,9 @@ NAMING_CONVENTION = {
 
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
+
+
+# Column recipes shared by every table (docs/SPEC.md section 3.3): ids are
+# ``bigint generated always as identity`` and timestamps are ``timestamptz default now()``.
+BigIntPk = Annotated[int, mapped_column(BigInteger, Identity(always=True), primary_key=True)]
+CreatedAt = Annotated[datetime, mapped_column(DateTime(timezone=True), server_default=func.now())]

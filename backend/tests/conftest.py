@@ -32,14 +32,18 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(scope="session")
-def engine() -> Iterator[Engine]:
-    url = get_settings().test_database_url
-    alembic_config = Config(str(BACKEND_ROOT / "alembic.ini"))
-    alembic_config.attributes["url"] = url
-    alembic_config.attributes["skip_logging_config"] = True
+def alembic_config() -> Config:
+    config = Config(str(BACKEND_ROOT / "alembic.ini"))
+    config.attributes["url"] = get_settings().test_database_url
+    config.attributes["skip_logging_config"] = True
+    return config
+
+
+@pytest.fixture(scope="session")
+def engine(alembic_config: Config) -> Iterator[Engine]:
     command.upgrade(alembic_config, "head")
 
-    engine = create_engine(url)
+    engine = create_engine(get_settings().test_database_url)
     yield engine
     engine.dispose()
 
