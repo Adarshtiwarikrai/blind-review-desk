@@ -13,6 +13,8 @@ from app.routers import api_router
 API_PREFIX = "/api/v1"
 # The largest legitimate request is a 5 MB import file plus its multipart framing.
 MAX_REQUEST_BYTES = 6 * 1024 * 1024
+# How much of a refused body is still read (and thrown away) before the 413 is sent.
+MAX_DRAINED_BYTES = 64 * 1024 * 1024
 
 _SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
@@ -50,11 +52,31 @@ class BodySizeLimitMiddleware:
     FastAPI parses a multipart body before it runs the route's dependencies, so without this an
     unauthenticated caller could make the server spool an arbitrarily large upload to disk. A
     declared ``Content-Length`` is refused up front; a streamed body is counted as it arrives.
+
+    The refused body is never handed to the application, but it is read off the socket and
+    discarded before the 413 goes out. Answering while the client is still sending makes the
+    server close the connection under it: a browser then reports a network error, and a proxy
+    in between (the Vite dev server) turns the 413 into its own 500. Draining is bounded by
+    ``max_drained_bytes``; a client that sends more than that is cut off after all.
     """
 
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(
+        self, app: ASGIApp, max_bytes: int, max_drained_bytes: int = MAX_DRAINED_BYTES
+    ) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.max_drained_bytes = max_drained_bytes
+
+    async def _drain(self, receive: Receive, already_read: int = 0) -> None:
+        """Read and discard the rest of the request body, holding none of it in memory."""
+        read = already_read
+        while read <= self.max_drained_bytes:
+            message = await receive()
+            if message["type"] != "http.request":
+                return
+            read += len(message.get("body", b""))
+            if not message.get("more_body", False):
+                return
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -64,17 +86,22 @@ class BodySizeLimitMiddleware:
         too_large = envelope(413, "payload_too_large", "The request body is too large.")
         declared = Headers(scope=scope).get("content-length", "")
         if declared.isdigit() and int(declared) > self.max_bytes:
+            await self._drain(receive)
             await too_large(scope, receive, send)
             return
 
         received = 0
         exceeded = False
+        body_complete = False
 
         async def counting_receive() -> Message:
-            nonlocal received, exceeded
+            nonlocal received, exceeded, body_complete
+            if exceeded:
+                return {"type": "http.disconnect"}
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
+                body_complete = not message.get("more_body", False)
                 if received > self.max_bytes:
                     # Stop feeding the application: to it, the client has gone away.
                     exceeded = True
@@ -92,6 +119,8 @@ class BodySizeLimitMiddleware:
             if not exceeded:
                 raise
         if exceeded:
+            if not body_complete:
+                await self._drain(receive, already_read=received)
             await too_large(scope, receive, send)
 
 

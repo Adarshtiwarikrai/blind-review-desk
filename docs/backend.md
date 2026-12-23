@@ -198,6 +198,9 @@ interface ItemDetail extends Omit<ItemSummary, 'prompt_preview'> { prompt: strin
 - FastAPI parses a multipart body before it runs dependencies, that is, before authentication.
   `BodySizeLimitMiddleware` therefore refuses any request body over 6 MB up front (declared or
   streamed), so an anonymous caller cannot make the server spool a huge upload.
+  The refused body is read off the socket and discarded (up to 64 MB) before the 413 is sent:
+  answering while the client is still sending closes the connection under it, which a proxy in
+  front of the API reports as its own 500.
 - `reviews_needed` is copied from the project under a shared row lock, so it cannot change
   while the import runs.
 
