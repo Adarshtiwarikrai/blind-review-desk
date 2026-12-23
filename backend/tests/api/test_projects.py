@@ -13,6 +13,7 @@ from app.models import AuditEvent, Project, User
 from tests.conftest import (
     ClientFactory,
     ProjectFactory,
+    QueryCounter,
     UserFactory,
     add_criterion,
     add_items,
@@ -257,6 +258,27 @@ class TestList:
             busy.id: {"open": 3, "needs_adjudication": 1, "resolved": 2},
             empty.id: {"open": 0, "needs_adjudication": 0, "resolved": 0},
         }
+
+    def test_a_page_costs_the_same_number_of_queries_whatever_its_size(
+        self,
+        as_user: ClientFactory,
+        make_project: ProjectFactory,
+        owner: User,
+        db: Session,
+        queries: QueryCounter,
+    ) -> None:
+        for _ in range(6):
+            add_items(db, make_project(owner), owner, 2)
+        client = as_user(owner)
+
+        queries.reset()
+        assert len(client.get(PROJECTS, params={"limit": 1}).json()["items"]) == 1
+        one = queries.count
+        queries.reset()
+        assert len(client.get(PROJECTS, params={"limit": 6}).json()["items"]) == 6
+
+        # Session lookup, the page with roles, and one grouped count for all its projects.
+        assert queries.count == one == 3
 
 
 class TestRead:

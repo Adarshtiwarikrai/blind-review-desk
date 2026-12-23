@@ -11,7 +11,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import AuditEvent, ImportBatch, Item, Project, User
-from tests.conftest import ClientFactory, ProjectFactory, UserFactory, error_code
+from tests.conftest import (
+    ClientFactory,
+    ProjectFactory,
+    QueryCounter,
+    UserFactory,
+    error_code,
+)
 
 
 def imports_url(project: Project) -> str:
@@ -537,6 +543,20 @@ class TestHistory:
 
         assert [batch["id"] for batch in first["items"] + second["items"]] == ids[::-1]
         assert second["next_cursor"] is None
+
+    def test_a_page_costs_the_same_number_of_queries_whatever_its_size(
+        self, owner_client: TestClient, project: Project, queries: QueryCounter
+    ) -> None:
+        for number in range(1, 5):
+            upload(owner_client, project, jsonl([line(number)]))
+
+        queries.reset()
+        owner_client.get(imports_url(project), params={"limit": 1})
+        one = queries.count
+        queries.reset()
+        owner_client.get(imports_url(project), params={"limit": 4})
+
+        assert queries.count == one == 3
 
     def test_bad_cursor_is_400(self, owner_client: TestClient, project: Project) -> None:
         response = owner_client.get(imports_url(project), params={"cursor": "@@"})

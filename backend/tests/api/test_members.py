@@ -6,7 +6,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import AuditEvent, Project, ProjectMember, User
-from tests.conftest import ClientFactory, ProjectFactory, UserFactory, error_code
+from tests.conftest import (
+    ClientFactory,
+    ProjectFactory,
+    QueryCounter,
+    UserFactory,
+    error_code,
+)
 
 
 def members_url(project: Project, user: User | None = None) -> str:
@@ -147,6 +153,27 @@ class TestList:
             },
         ]
         assert all(item["added_at"].endswith("Z") for item in body["items"])
+
+    def test_the_list_is_complete_and_read_in_one_query(
+        self,
+        as_user: ClientFactory,
+        make_project: ProjectFactory,
+        make_user: UserFactory,
+        owner: User,
+        queries: QueryCounter,
+    ) -> None:
+        reviewers = tuple(make_user() for _ in range(30))
+        big = make_project(owner, reviewers=reviewers)
+        client = as_user(owner)
+
+        queries.reset()
+        response = client.get(members_url(big))
+
+        assert [item["user_id"] for item in response.json()["items"]] == sorted(
+            [owner.id, *(user.id for user in reviewers)]
+        )
+        # Session lookup, permission check, and one joined query for all 31 members.
+        assert queries.count == 3
 
 
 class TestAdd:
