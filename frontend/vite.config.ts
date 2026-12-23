@@ -20,5 +20,8 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}'],
     css: { modules: { classNameStrategy: 'non-scoped' } },
     restoreMocks: true,
+    // Page tests drive whole forms through user-event; on a busy machine (CI runners, a
+    // laptop running the stack) the slowest take several times their usual 2 s.
+    testTimeout: 20_000,
   },
 });
