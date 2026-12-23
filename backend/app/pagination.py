@@ -20,6 +20,9 @@ from app.errors import ApiError
 DEFAULT_LIMIT = 25
 MAX_LIMIT = 100
 MAX_CURSOR_LENGTH = 512
+# Ids are PostgreSQL bigints. A forged cursor can hold any integer; one outside this range would
+# fail inside the database instead of being refused here.
+_BIGINT_MIN, _BIGINT_MAX = -(2**63), 2**63 - 1
 
 type CursorValue = str | int | float | bool | None
 
@@ -71,6 +74,8 @@ def decode_id_cursor(cursor: str | None) -> int | None:
         return None
     (value,) = decode_cursor(cursor, size=1)
     if isinstance(value, bool) or not isinstance(value, int):
+        raise _invalid_cursor()
+    if not _BIGINT_MIN <= value <= _BIGINT_MAX:
         raise _invalid_cursor()
     return value
 

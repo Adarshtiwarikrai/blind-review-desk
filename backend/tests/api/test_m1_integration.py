@@ -374,11 +374,6 @@ class TestTamperedInputNeverReachesTheDatabase:
         )
         assert response.status_code == 200
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="D1: a cursor holding an integer beyond bigint is 500 internal_error, "
-        "not 400 invalid_cursor",
-    )
     @pytest.mark.parametrize(
         "path", ["/projects", "/users", "/projects/{pid}/items", "/projects/{pid}/imports"]
     )
