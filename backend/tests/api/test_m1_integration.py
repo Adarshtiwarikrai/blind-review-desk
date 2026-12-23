@@ -386,11 +386,6 @@ class TestTamperedInputNeverReachesTheDatabase:
         )
         assert (response.status_code, error_code(response)) == (400, "invalid_cursor")
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="D2: a NUL character in a text filter reaches PostgreSQL and is 500 "
-        "internal_error, not 422",
-    )
     @pytest.mark.parametrize(
         ("path", "param"),
         [
@@ -407,11 +402,6 @@ class TestTamperedInputNeverReachesTheDatabase:
         )
         assert (response.status_code, error_code(response)) == (422, "validation_failed")
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="D2: a NUL character in the login email is 500 internal_error for an "
-        "unauthenticated caller, not 401 invalid_credentials",
-    )
     def test_nul_in_the_login_email_fails_like_any_wrong_email(self, api: TestClient) -> None:
         response = api.post(
             f"{API}/auth/login", json={"email": "a\x00b@example.test", "password": "whatever"}

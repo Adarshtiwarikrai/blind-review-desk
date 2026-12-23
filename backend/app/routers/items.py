@@ -6,6 +6,7 @@ from app.deps import DbSession, OwnerOrAdjudicator, PathId
 from app.errors import error_responses
 from app.pagination import Page, PageParams, page_params
 from app.repos.items import ItemRow
+from app.schemas.base import SafeText
 from app.schemas.items import ItemDetail, ItemStatus, ItemSummary
 from app.services import items as items_service
 from app.services.items import ItemView
@@ -97,8 +98,8 @@ def list_items(
     db: DbSession,
     page: Annotated[PageParams, Depends(page_params)],
     status: ItemStatus | None = None,
-    model_label: Annotated[str | None, Query(min_length=1, max_length=60)] = None,
-    q: Annotated[str | None, Query(max_length=120)] = None,
+    model_label: Annotated[SafeText | None, Query(min_length=1, max_length=60)] = None,
+    q: Annotated[SafeText | None, Query(max_length=120)] = None,
 ) -> Page[ItemSummary]:
     return items_service.list_items(
         db,

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from app.deps import Admin, DbSession, PathId
 from app.errors import error_responses
 from app.pagination import Page, PageParams, page_params
+from app.schemas.base import SafeText
 from app.schemas.users import UserCreate, UserOut, UserUpdate
 from app.services import users as users_service
 
@@ -21,7 +22,7 @@ def list_users(
     _: Admin,
     db: DbSession,
     page: Annotated[PageParams, Depends(page_params)],
-    q: Annotated[str | None, Query(max_length=254)] = None,
+    q: Annotated[SafeText | None, Query(max_length=254)] = None,
 ) -> Page[UserOut]:
     return users_service.list_users(db, prefix=q, page=page).to_page(UserOut.model_validate)
 
