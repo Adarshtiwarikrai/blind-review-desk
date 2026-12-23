@@ -3,6 +3,7 @@ import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-q
 import { api } from '../client';
 import { isApiError } from '../errors';
 import type { Page } from '../types';
+import { itemKeys } from './items';
 import { projectKeys } from './projects';
 
 export type ImportMode = 'strict' | 'skip_invalid';
@@ -95,7 +96,7 @@ export function useImportItems(projectId: number) {
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: importKeys.list(projectId) }),
         queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) }),
-        queryClient.invalidateQueries({ queryKey: ['projects', 'items', projectId] }),
+        queryClient.invalidateQueries({ queryKey: itemKeys.all(projectId) }),
       ]);
     },
   });

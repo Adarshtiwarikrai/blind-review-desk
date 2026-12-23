@@ -5,3 +5,8 @@ import type { Project } from '../../api/types';
 export function canManage(project: Project, user: Me): boolean {
   return project.my_role === 'owner' || user.is_admin;
 }
+
+/** Items carry model labels and other reviewers' results, which reviewers must not see. */
+export function canBrowseItems(project: Project, user: Me): boolean {
+  return canManage(project, user) || project.my_role === 'adjudicator';
+}
