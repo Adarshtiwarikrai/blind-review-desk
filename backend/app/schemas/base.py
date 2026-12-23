@@ -30,3 +30,8 @@ class RequestModel(BaseModel):
 
 class ResponseModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
+
+def no_nul_text(*, min_length: int = 0, max_length: int) -> StringConstraints:
+    """Constraints for multi-line free text."""
+    return StringConstraints(min_length=min_length, max_length=max_length, pattern=_NO_NUL)

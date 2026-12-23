@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
-from app.deps import CurrentUser, current_user, require_project_role
+from app.deps import CurrentUser, ProjectAccess, current_user, require_project_role
 from app.errors import ApiError, ErrorDetail
 
 
@@ -51,9 +51,9 @@ def probe(app: FastAPI) -> FastAPI:
 
     @app.get("/probe/projects/{pid}")
     def project(
-        user: Annotated[CurrentUser, Depends(require_project_role("owner"))],
+        access: Annotated[ProjectAccess, Depends(require_project_role("owner"))],
     ) -> dict[str, int]:
-        return {"id": user.id}
+        return {"id": access.user.id}
 
     return app
 
@@ -134,8 +134,8 @@ class TestErrorEnvelope:
 
 
 @pytest.mark.usefixtures("probe")
-class TestAuthStubs:
-    def test_current_user_is_unauthenticated_until_sessions_exist(self, client: TestClient) -> None:
+class TestAuthDependencies:
+    def test_current_user_requires_a_session(self, client: TestClient) -> None:
         response = client.get("/probe/me")
 
         assert response.status_code == 401

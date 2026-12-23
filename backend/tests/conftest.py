@@ -33,7 +33,7 @@ from app.config import now  # noqa: E402
 from app.db import get_db  # noqa: E402
 from app.deps import CSRF_HEADER, CSRF_HEADER_VALUE, SESSION_COOKIE  # noqa: E402
 from app.main import create_app  # noqa: E402
-from app.models import User  # noqa: E402
+from app.models import Criterion, ImportBatch, Item, Project, ProjectMember, User  # noqa: E402
 from app.security import hash_password  # noqa: E402
 from app.services import auth as auth_service  # noqa: E402
 
@@ -175,3 +175,90 @@ def as_user(app: FastAPI, db: Session, clock: FakeClock) -> Iterator[ClientFacto
     yield factory
     for test_client in clients:
         test_client.close()
+
+
+ProjectFactory = Callable[..., Project]
+
+
+@pytest.fixture
+def make_project(db: Session) -> ProjectFactory:
+    """Insert a project directly, with ``owner`` as its owner and optional other members."""
+    numbers = itertools.count(1)
+
+    def factory(
+        owner: User,
+        *,
+        name: str | None = None,
+        status: str = "draft",
+        reviewers: tuple[User, ...] = (),
+        adjudicators: tuple[User, ...] = (),
+        **settings: object,
+    ) -> Project:
+        project = Project(
+            name=name or f"Project {next(numbers)}", status=status, created_by=owner.id, **settings
+        )
+        db.add(project)
+        db.flush()
+        members = [(owner, "owner")]
+        members += [(user, "reviewer") for user in reviewers]
+        members += [(user, "adjudicator") for user in adjudicators]
+        db.add_all(
+            ProjectMember(project_id=project.id, user_id=user.id, role=role)
+            for user, role in members
+        )
+        db.commit()
+        return project
+
+    return factory
+
+
+def add_criterion(
+    db: Session, project: Project, *, position: int = 1, **fields: object
+) -> Criterion:
+    values: dict[str, object] = {
+        "key": f"criterion_{position}",
+        "title": f"Criterion {position}",
+        "kind": "ordinal",
+        "scale_min": 1,
+        "scale_max": 5,
+        "labels": [],
+    }
+    criterion = Criterion(project_id=project.id, position=position, **(values | fields))
+    db.add(criterion)
+    db.commit()
+    return criterion
+
+
+def add_items(
+    db: Session, project: Project, uploader: User, count: int, **fields: object
+) -> list[Item]:
+    """Insert ``count`` items in one batch, as an import would."""
+    batch = ImportBatch(
+        project_id=project.id,
+        uploaded_by=uploader.id,
+        filename="items.jsonl",
+        total_lines=count,
+        accepted=count,
+        rejected=0,
+    )
+    db.add(batch)
+    db.flush()
+    start = db.query(Item).filter(Item.project_id == project.id).count()
+    values: dict[str, object] = {
+        "prompt": "Summarise the article.",
+        "response": "A summary.",
+        "model_label": "model-a",
+        "reviews_needed": project.reviews_per_item,
+    }
+    items = [
+        Item(
+            project_id=project.id,
+            batch_id=batch.id,
+            external_id=f"item-{start + index:05d}",
+            **(values | fields),
+        )
+        for index in range(count)
+    ]
+    db.add_all(items)
+    db.commit()
+    return items

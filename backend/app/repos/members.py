@@ -12,3 +12,10 @@ def memberships_of(db: Session, user_id: int) -> list[ProjectMember]:
             .order_by(ProjectMember.project_id)
         ).scalars()
     )
+
+
+def add(db: Session, *, project_id: int, user_id: int, role: str) -> ProjectMember:
+    member = ProjectMember(project_id=project_id, user_id=user_id, role=role)
+    db.add(member)
+    db.flush()
+    return member

@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from app.config import get_settings, now
 from app.db import get_db
 from app.errors import ApiError
+from app.models import Project
+from app.services import access as access_service
 from app.services import auth as auth_service
 
 ProjectRole = Literal["owner", "reviewer", "adjudicator"]
@@ -107,17 +109,37 @@ def require_admin(user: SignedIn) -> CurrentUser:
 Admin = Annotated[CurrentUser, Depends(require_admin)]
 
 
-def require_project_role(*roles: ProjectRole) -> Callable[..., CurrentUser]:
+@dataclass(frozen=True, slots=True)
+class ProjectAccess:
+    """The outcome of a project permission check: who, on which project, in which role."""
+
+    user: CurrentUser
+    project: Project
+    # ``None`` for an admin who is not a member of the project.
+    role: str | None
+
+
+def require_project_role(*roles: ProjectRole) -> Callable[..., ProjectAccess]:
     """Build a dependency that admits members of project ``pid`` holding one of ``roles``.
 
     No roles means any member. Non-members get 404 ``not_found`` rather than 403, so the API does
-    not leak which projects exist. Stub: nobody is a member yet.
+    not leak which projects exist. Admins pass every read, and writes only where owners may write
+    (see :func:`app.services.access.authorize`).
     """
 
-    def dependency(
-        pid: int,
-        user: Annotated[CurrentUser, Depends(current_user)],
-    ) -> CurrentUser:
-        raise ApiError.not_found()
+    def dependency(pid: PathId, request: Request, user: SignedIn, db: DbSession) -> ProjectAccess:
+        grant = access_service.authorize(
+            db,
+            project_id=pid,
+            user_id=user.id,
+            is_admin=user.is_admin,
+            allowed_roles=roles,
+            write=request.method not in _SAFE_METHODS,
+        )
+        return ProjectAccess(user=user, project=grant.project, role=grant.role)
 
     return dependency
+
+
+AnyMember = Annotated[ProjectAccess, Depends(require_project_role())]
+Owner = Annotated[ProjectAccess, Depends(require_project_role("owner"))]
