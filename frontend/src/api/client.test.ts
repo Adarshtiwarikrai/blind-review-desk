@@ -1,7 +1,8 @@
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { server } from '../mocks/server';
+import { allowOffContractAnswers } from '../test/contract';
 import { api } from './client';
 import { ApiError } from './errors';
 import type { Health } from './types';
@@ -16,6 +17,9 @@ async function failure(promise: Promise<unknown>): Promise<ApiError> {
 }
 
 describe('api client', () => {
+  // The client must cope with any answer at all; these tests feed it ones no backend gives.
+  beforeEach(allowOffContractAnswers);
+
   it('returns the parsed JSON body', async () => {
     await expect(api.get<Health>('/healthz')).resolves.toEqual({ status: 'ok' });
   });

@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw';
 
-import type { Member, Role } from '../../api/types';
+import type { ItemList, Member, Role } from '../../api/types';
 import { db } from '../fixtures/db';
 import type { MockMember } from '../fixtures/projects';
 import {
@@ -52,9 +52,12 @@ export const memberHandlers = [
   http.get('*/api/v1/projects/:pid/members', ({ request, params }) => {
     const access = projectAccess(request, params.pid, 'member');
     if (access instanceof Response) return access;
-    return HttpResponse.json<Member[]>(
-      db.members.filter((member) => member.project_id === access.project.id).map(toMember),
-    );
+    return HttpResponse.json<ItemList<Member>>({
+      items: db.members
+        .filter((member) => member.project_id === access.project.id)
+        .sort((a, b) => a.user_id - b.user_id)
+        .map(toMember),
+    });
   }),
 
   http.post('*/api/v1/projects/:pid/members', async ({ request, params }) => {

@@ -3,10 +3,10 @@
  * enforce the same validation rules and error codes as the contract").
  *
  * Each case calls the mock API directly and asserts what the FastAPI service answers for the
- * same request, as observed in the Milestone 1 integration pass. They are all part of defect D5
- * in `_specs/kappa-desk-M1-test-report.md` and marked `it.fails`: the app works against both
- * (see `src/test/realBackendContract.test.tsx`), but `make fe-mock` and every page test exercise
- * answers the backend never gives. Remove a marker when its handler is aligned.
+ * same request, as observed in the Milestone 1 integration pass and settled in SPEC 3.4.1.
+ * They were QA defect D5. The shape of every mock answer is checked separately, in every
+ * test, against docs/openapi.json (`src/test/contract.ts`); these cases cover behaviour the
+ * document cannot express.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -42,20 +42,20 @@ const line = (id: string) =>
 const errorCode = (answer: Answer) =>
   (answer.body as { error?: { code?: string } }).error?.code ?? null;
 
-describe('mock API parity with the backend (D5)', () => {
-  it.fails('wraps the members list in `{items}`', async () => {
+describe('mock API parity with the backend', () => {
+  it('wraps the members list in `{items}`', async () => {
     signInAs('olivia@kappa.test');
     const answer = await call('GET', `/projects/${ACTIVE_PROJECT_ID}/members`);
     expect(Object.keys(answer.body as object)).toEqual(['items']);
   });
 
-  it.fails('wraps the criteria list in `{items}`', async () => {
+  it('wraps the criteria list in `{items}`', async () => {
     signInAs('olivia@kappa.test');
     const answer = await call('GET', `/projects/${ACTIVE_PROJECT_ID}/criteria`);
     expect(Object.keys(answer.body as object)).toEqual(['items']);
   });
 
-  it.fails('answers malformed JSON with 400 `malformed_request`', async () => {
+  it('answers malformed JSON with 400 `malformed_request`', async () => {
     signInAs('olivia@kappa.test');
     const answer = await call('POST', '/projects', {
       body: '{nope',
@@ -64,7 +64,7 @@ describe('mock API parity with the backend (D5)', () => {
     expect([answer.status, errorCode(answer)]).toEqual([400, 'malformed_request']);
   });
 
-  it.fails('adds the error envelope to the report of a strict 422', async () => {
+  it('adds the error envelope to the report of a strict 422', async () => {
     signInAs('olivia@kappa.test');
     const answer = await upload([line('a-1'), '{not json']);
     expect(answer.status).toBe(422);
@@ -78,7 +78,7 @@ describe('mock API parity with the backend (D5)', () => {
     expect(errors.map((error) => [error.line, error.field])).toEqual([[2, '']]);
   });
 
-  it.fails('skips blank lines instead of rejecting them, keeping physical numbers', async () => {
+  it('skips blank lines instead of rejecting them, keeping physical numbers', async () => {
     signInAs('olivia@kappa.test');
     const answer = await upload([line('a-1'), '', '{not json'], 'skip_invalid');
     const report = answer.body as { total_lines: number; rejected: number };

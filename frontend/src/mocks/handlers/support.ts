@@ -57,7 +57,7 @@ export async function readObject(request: Request): Promise<Record<string, unkno
 }
 
 export function malformed(): Response {
-  return apiError(400, 'bad_request', 'The request body is not valid JSON.');
+  return apiError(400, 'malformed_request', 'The request body is not valid JSON.');
 }
 
 export function roleIn(projectId: number, userId: number): Role | null {
@@ -102,17 +102,20 @@ export function projectAccess(
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 100;
 
+/** As the backend does: base64url, unpadded, of the JSON array `[id]`. */
 function encodeCursor(id: number): string {
-  return btoa(JSON.stringify({ id })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return btoa(JSON.stringify([id]))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
 }
 
 function decodeCursor(cursor: string): number | null {
   try {
     const parsed: unknown = JSON.parse(atob(cursor.replace(/-/g, '+').replace(/_/g, '/')));
-    if (typeof parsed === 'object' && parsed !== null && 'id' in parsed) {
-      return typeof parsed.id === 'number' ? parsed.id : null;
-    }
-    return null;
+    if (!Array.isArray(parsed) || parsed.length !== 1) return null;
+    const id: unknown = parsed[0];
+    return typeof id === 'number' && Number.isInteger(id) ? id : null;
   } catch {
     return null;
   }

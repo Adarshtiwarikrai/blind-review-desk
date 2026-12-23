@@ -66,6 +66,9 @@ services:
       - ./frontend:/app
       # Named volume so the bind mount above does not hide the image's node_modules.
       - web_node_modules:/app/node_modules
+      # The frontend tests validate the mock API against docs/openapi.json; from /app the path
+      # ../docs is the same one a checkout gives outside Docker.
+      - ./docs:/docs:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5173/ || exit 1"]
       interval: 5s

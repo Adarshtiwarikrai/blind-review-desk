@@ -77,7 +77,7 @@ describe('import', () => {
           .map((cell) => cell.textContent),
       ),
     ).toEqual([
-      ['2', 'Whole line', 'Not valid JSON.'],
+      ['2', 'Whole line', 'is not valid JSON'],
       ['4', 'response', 'Must be between 1 and 20000 characters.'],
     ]);
     expect(draftItems()).toHaveLength(0);
@@ -136,7 +136,7 @@ describe('import', () => {
 
     const table = await screen.findByRole('table', { name: 'Rejected lines' });
     expect(
-      within(table).getByRole('row', { name: /1 external_id duplicate external_id\./i }),
+      within(table).getByRole('row', { name: /1 external_id already exists in this project/i }),
     ).toBeVisible();
   });
 

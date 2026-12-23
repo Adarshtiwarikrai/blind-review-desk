@@ -134,9 +134,8 @@ frozen four-criterion rubric, 60 items, one import).
   every control.
 - **Async views** branch on `data === undefined` (pending: `LoadingState`, otherwise
   `ErrorState` with Retry), so a failed refetch or next page never hides data already shown.
-- **Types** for the contract live in `src/api/types.ts` and mirror docs/SPEC.md section 3.4.
-  Changing one is a contract change and goes through the principal. Shapes the contract does not
-  spell out yet are declared next to the hook that uses them (see below).
+- **Types** for the contract live in `src/api/types.ts` and mirror docs/SPEC.md sections 3.4
+  and 3.4.1. Changing one is a contract change and goes through the principal.
 - **Mocks**: add handlers under `src/mocks/handlers/` and export them from `handlers/index.ts`;
   the same list serves the browser worker and the test server. Match paths as `*/api/v1/...`.
   In tests an unhandled request is an error and the database is reset after each test.
@@ -145,28 +144,30 @@ frozen four-criterion rubric, 60 items, one import).
 - **Styling**: CSS Modules that use the custom properties from `src/styles/tokens.css`; no
   hard-coded colours, sizes or fonts.
 
-## Contract readings to confirm with Track A
+## The contract and the mock
 
-The frontend was built against SPEC 3.4 before the backend existed. Where the spec left a shape
-or code open, this is what the UI and the mock assume. None of it changed `src/api/types.ts`.
+The contract is docs/SPEC.md sections 3.4 and 3.4.1; `src/api/types.ts` is its TypeScript form
+and holds every shape the app reads (nothing is declared beside a hook any more).
 
-- **Shapes declared beside their hooks**: `Me` (user plus `memberships`), `Member`
-  (`user_id`, `email`, `display_name`, `role`, `added_at`), `CriterionInput`, `ImportReport`
-  (`batch_id` may be `null`), `ImportBatch`, `ItemSummary`.
-- **List bodies** for members and criteria are accepted both as a bare array and as `{ items }`.
-- **`PUT /projects/{id}/criteria`** is sent as `{ "criteria": [...] }` without `id` or
-  `position` (order is the position). `422` detail fields are read as `criteria.N.field` or
-  `N.field`.
-- **Strict import failure**: a `422` whose body is the import report (line errors), not the
-  error envelope.
-- **Error codes assumed**: `invalid_credentials` (401), `project_name_taken` (409; the UI treats
-  any 409 on create as a name conflict), `project_not_draft`, `rubric_empty`, `rubric_frozen`,
-  `project_archived` (409), `file_too_large` and `too_many_lines` (413).
-- **Limits assumed where the spec gives none**: project description 2000 characters, criterion
-  title 200, scale label 80.
-- **Items list**: `model_label` filters by exact match, `q` by `external_id` prefix; rows are
-  ordered by id.
+The mock cannot drift from the backend unnoticed:
 
-Not built in this milestone: editing a criterion's title or description after publishing
-(`PATCH /criteria/{id}`), user administration (`/users`), a status filter on the project list,
-and the item detail page.
+- `src/test/contract.ts` validates **every mocked response of every test** against
+  `docs/openapi.json`, the document the backend generates from its routes (`make check` fails
+  when it is stale). A missing field, a wrong type, an undeclared field, a bare array where a
+  list is wrapped, or a status the backend never gives on that route fails the test that
+  received it. This applies to handlers a test installs with `server.use` as well.
+- A test about an answer no backend gives (the API client's handling of junk) calls
+  `allowOffContractAnswers()` first. 5xx answers are exempt: anything between the browser and
+  the API can produce one.
+- `src/test/contract.test.ts` proves the guard can fail and that the handlers and the document
+  cover the same endpoints; an endpoint that has no handler yet is listed there by name.
+- `src/mocks/backendParity.test.ts` pins behaviour the document cannot express (blank lines in
+  an import, the codes of the 413 answers, the strict 422).
+
+Known, deliberate differences: validation messages are worded by the mock, not copied from
+pydantic, and the mock seed is smaller (60 items, not 600).
+
+Not built in this milestone, and assigned by the principal (SPEC, Milestone 1, scope decision):
+editing a criterion's title or description after publishing (`PATCH /criteria/{id}`), user
+administration (`/users`) and a status filter on the project list go to Milestone 2; the item
+detail page goes to Milestone 3.
