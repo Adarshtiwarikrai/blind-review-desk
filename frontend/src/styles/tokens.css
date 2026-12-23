@@ -14,12 +14,15 @@
   --color-accent: #1d4ed8; /* 6.7:1 */
   --color-accent-hover: #1e3fae; /* 9.0:1 */
   --color-on-accent: #ffffff;
+  --color-accent-bg: #e8eefc; /* tint behind accent text: 5.8:1 with --color-accent */
   --color-success: #0f6b3c; /* 6.5:1 */
   --color-warning: #8a4b00; /* 6.6:1 */
   --color-danger: #b42318; /* 6.6:1 */
   --color-success-bg: #e7f5ec;
   --color-warning-bg: #fdf0dc;
   --color-danger-bg: #fdebe9;
+  --color-danger-hover: #912018; /* 8.9:1 */
+  --color-backdrop: rgb(16 24 40 / 55%);
 
   /* Spacing (4 px base) */
   --space-1: 0.25rem;
@@ -60,6 +63,11 @@
 
   /* Layout and motion */
   --content-max-width: 72rem;
+  --form-max-width: 36rem;
+  --control-height: 2.5rem;
+  --control-height-sm: 2rem;
+  --z-dialog: 100;
+  --z-toast: 200;
   --breakpoint-two-pane: 900px;
   --duration-fast: 120ms;
 }

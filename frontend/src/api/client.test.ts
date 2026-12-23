@@ -96,6 +96,17 @@ describe('api client', () => {
     expect(error).toMatchObject({ status: 502, code: 'unexpected_response' });
   });
 
+  it('keeps the body of an error answer that is not the envelope', async () => {
+    const report = { batch_id: null, total_lines: 2, accepted: 0, rejected: 1, errors: [] };
+    server.use(
+      http.post('*/api/v1/projects/1/imports', () => HttpResponse.json(report, { status: 422 })),
+    );
+
+    const error = await failure(api.post('/projects/1/imports', new FormData()));
+
+    expect(error).toMatchObject({ status: 422, code: 'unexpected_response', body: report });
+  });
+
   it('reports a network failure as network_error with status 0', async () => {
     server.use(http.get('*/api/v1/projects', () => HttpResponse.error()));
 

@@ -1,0 +1,49 @@
+.scroller {
+  /* Positioned, so visually hidden (absolutely positioned) text in a cell scrolls and is
+     clipped with its cell instead of widening the document. */
+  position: relative;
+  overflow-x: auto;
+
+  /* Take the width the layout offers instead of asking for the table's: without this a wide
+     table stretches every grid it is nested in and the page scrolls sideways, not the table. */
+  contain: inline-size;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.table th,
+.table td {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  text-align: start;
+  vertical-align: middle;
+}
+
+.table thead th {
+  background: var(--color-surface);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.rowHeader {
+  font-weight: var(--weight-medium);
+}
+
+.table .end {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
