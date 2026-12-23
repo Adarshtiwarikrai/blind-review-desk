@@ -10,9 +10,17 @@ import { createQueryClient } from '../api/queryClient';
 import { ToastProvider } from '../components/Toast';
 import { routes } from '../routes';
 
-// jsdom has no layout or canvas, so axe cannot compute colour contrast there. Contrast is
-// guaranteed by the tokens in src/styles/tokens.css instead.
-const axe = configureAxe({ rules: { 'color-contrast': { enabled: false } } });
+// jsdom has no layout or canvas, so two axe rules cannot run there and are switched off rather
+// than left to fail noisily:
+// - colour contrast, which is guaranteed by the tokens in src/styles/tokens.css instead;
+// - label-in-name, whose icon-ligature detection draws text on a canvas. Controls that have an
+//   `aria-label` keep their visible text inside it by convention ("Remove" -> "Remove Rita").
+const axe = configureAxe({
+  rules: {
+    'color-contrast': { enabled: false },
+    'label-content-name-mismatch': { enabled: false },
+  },
+});
 
 type Router = ReturnType<typeof createMemoryRouter>;
 
