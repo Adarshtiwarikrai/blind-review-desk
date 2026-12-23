@@ -1,3 +1,4 @@
+import { seedCriteria, type MockCriterion } from './criteria';
 import { seedMembers, seedProjects, type MockMember, type MockProject } from './projects';
 import { seedUsers, type MockUser } from './users';
 
@@ -9,6 +10,7 @@ interface MockDb {
   users: MockUser[];
   projects: MockProject[];
   members: MockMember[];
+  criteria: MockCriterion[];
   /** The signed-in user; stands in for the `kd_session` cookie. */
   sessionUserId: number | null;
   nextId: number;
@@ -28,6 +30,7 @@ function seed(): MockDb {
     users: seedUsers(),
     projects: seedProjects(),
     members: seedMembers(),
+    criteria: seedCriteria(),
     sessionUserId: storedSession(),
     nextId: 1000,
   };

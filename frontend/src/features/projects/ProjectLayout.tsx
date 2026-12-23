@@ -24,6 +24,7 @@ interface ProjectSection {
 function sectionsFor(manages: boolean): ProjectSection[] {
   return [
     { path: '', label: 'Overview' },
+    { path: 'rubric', label: 'Rubric' },
     { path: 'members', label: 'Members' },
     ...(manages ? [{ path: 'settings', label: 'Settings' }] : []),
   ];
