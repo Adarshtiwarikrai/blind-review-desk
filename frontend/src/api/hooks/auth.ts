@@ -22,6 +22,16 @@ export interface Credentials {
 /** Holds `Me` when signed in and `null` when not; `undefined` only until the first answer. */
 export const meQueryKey = ['auth', 'me'] as const;
 
+/**
+ * `true` after a deliberate sign-out. It tells the route guard not to remember the current page,
+ * so the next person to sign in on this machine is not sent to where the previous one was.
+ */
+const signedOutQueryKey = ['auth', 'signed-out'] as const;
+
+export function wasSignedOut(queryClient: QueryClient): boolean {
+  return queryClient.getQueryData(signedOutQueryKey) === true;
+}
+
 /** A 401 from `/auth/me` is the normal "nobody is signed in" answer, not a failure. */
 async function fetchMe(signal?: AbortSignal): Promise<Me | null> {
   try {
@@ -62,6 +72,7 @@ export function useLogin() {
     },
     onSuccess: (me) => {
       dropUserData(queryClient);
+      queryClient.setQueryData(signedOutQueryKey, false);
       queryClient.setQueryData<Me | null>(meQueryKey, me);
     },
   });
@@ -72,6 +83,7 @@ export function useLogout() {
   return useMutation({
     mutationFn: () => api.post<undefined>('/auth/logout'),
     onSuccess: () => {
+      queryClient.setQueryData(signedOutQueryKey, true);
       queryClient.setQueryData<Me | null>(meQueryKey, null);
       dropUserData(queryClient);
     },

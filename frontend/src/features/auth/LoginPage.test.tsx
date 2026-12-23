@@ -37,7 +37,7 @@ describe('login', () => {
     expect(screen.getByLabelText(/password/i)).toHaveFocus();
     await user.keyboard(`${MOCK_PASSWORD}{Enter}`);
 
-    await waitFor(() => expect(router.state.location.pathname).toBe('/'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects'));
   });
 
   it('explains wrong credentials without saying which part was wrong', async () => {
@@ -119,7 +119,7 @@ describe('login', () => {
     signInAs(EMAIL);
     const { router } = renderApp('/login');
 
-    await waitFor(() => expect(router.state.location.pathname).toBe('/'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects'));
   });
 });
 
