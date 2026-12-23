@@ -143,3 +143,4 @@ def require_project_role(*roles: ProjectRole) -> Callable[..., ProjectAccess]:
 
 AnyMember = Annotated[ProjectAccess, Depends(require_project_role())]
 Owner = Annotated[ProjectAccess, Depends(require_project_role("owner"))]
+OwnerOrAdjudicator = Annotated[ProjectAccess, Depends(require_project_role("owner", "adjudicator"))]

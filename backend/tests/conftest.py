@@ -19,7 +19,7 @@ from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Connection, Engine, create_engine, event
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -262,3 +262,32 @@ def add_items(
     db.add_all(items)
     db.commit()
     return items
+
+
+class QueryCounter:
+    """Counts the SQL statements the code under test sends while it is active."""
+
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+
+    def record(self, _conn: object, _cursor: object, statement: str, *_: object) -> None:
+        # SAVEPOINT bookkeeping comes from the test transaction, not from the application.
+        if not statement.startswith(("SAVEPOINT", "RELEASE", "ROLLBACK")):
+            self.statements.append(statement)
+
+    def reset(self) -> None:
+        self.statements.clear()
+
+    @property
+    def count(self) -> int:
+        return len(self.statements)
+
+
+@pytest.fixture
+def queries(db: Session) -> Iterator[QueryCounter]:
+    counter = QueryCounter()
+    connection = db.connection()
+    assert isinstance(connection, Connection)
+    event.listen(connection, "before_cursor_execute", counter.record)
+    yield counter
+    event.remove(connection, "before_cursor_execute", counter.record)
