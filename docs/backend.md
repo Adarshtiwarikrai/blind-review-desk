@@ -189,8 +189,9 @@ interface ItemDetail extends Omit<ItemSummary, 'prompt_preview'> { prompt: strin
   line) so the generic client error
   path keeps working. `skip_invalid` stores the valid lines and answers 201, also when none
   were valid (the attempt is still recorded in the history).
-- Limits: file over 5 MB or more than 5000 non-blank lines is 413 `payload_too_large`; not
-  UTF-8 is 400 `invalid_encoding`; no lines at all is 422. An archived project answers 409
+- Limits: a file over 5 MB is 413 `file_too_large`, more than 5000 non-blank lines is 413
+  `too_many_lines` (a request body over 6 MB never reaches the route and is 413
+  `payload_too_large`); not UTF-8 is 400 `invalid_encoding`; no lines at all is 422. An archived project answers 409
   `project_archived`. Losing a race with another import of the same ids is 409
   `import_conflict` (nothing stored; retry).
 - FastAPI parses a multipart body before it runs dependencies, that is, before authentication.

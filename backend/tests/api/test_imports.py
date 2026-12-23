@@ -434,7 +434,8 @@ class TestLimits:
         response = upload(owner_client, project, content)
 
         assert response.status_code == 413
-        assert error_code(response) == "payload_too_large"
+        assert error_code(response) == "file_too_large"
+        assert "5 MB" in response.json()["error"]["message"]
         assert item_count(db, project) == 0
 
     def test_more_than_5000_lines_is_413(self, owner_client: TestClient, project: Project) -> None:
@@ -444,7 +445,8 @@ class TestLimits:
         response = upload(owner_client, project, content)
 
         assert response.status_code == 413
-        assert error_code(response) == "payload_too_large"
+        assert error_code(response) == "too_many_lines"
+        assert "5000 lines" in response.json()["error"]["message"]
 
     def test_exactly_5000_lines_is_accepted(
         self, owner_client: TestClient, project: Project, db: Session

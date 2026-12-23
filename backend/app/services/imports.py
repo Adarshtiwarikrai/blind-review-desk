@@ -66,8 +66,9 @@ class _Parsed:
         self.errors.setdefault(line, []).append(LineError(line, field_name, issue))
 
 
-def _too_large(message: str) -> ApiError:
-    return ApiError(413, "payload_too_large", message)
+def _too_large(code: str, message: str) -> ApiError:
+    """413 that names the limit that was exceeded: the remedy differs, so the code does too."""
+    return ApiError(413, code, f"{message} Split it into smaller files.")
 
 
 def _refuse_constant(name: str) -> Any:
@@ -78,7 +79,7 @@ def _refuse_constant(name: str) -> Any:
 def _numbered_lines(data: bytes) -> list[tuple[int, str]]:
     """Decode the file and return its non-blank lines with their 1-based line numbers."""
     if len(data) > MAX_FILE_BYTES:
-        raise _too_large("The file is larger than 5 MB.")
+        raise _too_large("file_too_large", "The file is larger than 5 MB.")
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -90,7 +91,7 @@ def _numbered_lines(data: bytes) -> list[tuple[int, str]]:
         (number, line) for number, line in enumerate(text.split("\n"), start=1) if line.strip()
     ]
     if len(lines) > MAX_LINES:
-        raise _too_large(f"The file has more than {MAX_LINES} lines.")
+        raise _too_large("too_many_lines", f"The file has more than {MAX_LINES} lines.")
     if not lines:
         raise ApiError.validation([ErrorDetail(field="file", issue="the file has no lines")])
     return lines

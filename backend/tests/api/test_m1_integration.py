@@ -316,8 +316,7 @@ class TestErrorTextTheWebAppShowsVerbatim:
             as_user(owner), project.id, [import_line(f"x-{n}") for n in range(5001)], "strict"
         )
         assert response.status_code == 413
-        # The frontend mock uses `too_many_lines` / `file_too_large`; the UI reads the message.
-        assert error_code(response) == "payload_too_large"
+        assert error_code(response) == "too_many_lines"
         assert "5000 lines" in response.json()["error"]["message"]
 
     def test_a_file_without_lines_is_422_without_a_report_and_names_the_problem_in_details(
