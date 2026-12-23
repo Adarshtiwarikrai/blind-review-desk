@@ -43,7 +43,7 @@ def list_criteria(access: AnyMember, db: DbSession) -> ItemList[CriterionOut]:
     "",
     response_model=ItemList[CriterionOut],
     summary="Replace the full ordered rubric (draft projects only)",
-    responses=error_responses(401, 403, 404, 409, 422),
+    responses=error_responses(400, 401, 403, 404, 409, 422),
 )
 def replace_criteria(body: CriteriaReplace, access: Owner, db: DbSession) -> ItemList[CriterionOut]:
     criteria = criteria_service.replace_criteria(
@@ -56,7 +56,7 @@ def replace_criteria(body: CriteriaReplace, access: Owner, db: DbSession) -> Ite
     "/{cid}",
     response_model=CriterionOut,
     summary="Edit a criterion's title or description (allowed after publishing)",
-    responses=error_responses(401, 403, 404, 422),
+    responses=error_responses(400, 401, 403, 404, 422),
 )
 def update_criterion(
     cid: PathId, body: CriterionUpdate, access: Owner, db: DbSession

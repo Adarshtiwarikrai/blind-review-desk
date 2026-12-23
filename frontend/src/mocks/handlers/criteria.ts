@@ -1,6 +1,6 @@
 import { http, HttpResponse } from 'msw';
 
-import type { ApiErrorDetail, Criterion, CriterionInput } from '../../api/types';
+import type { ApiErrorDetail, Criterion, CriterionInput, ItemList } from '../../api/types';
 import type { MockCriterion } from '../fixtures/criteria';
 import { db, nextId } from '../fixtures/db';
 import { apiError, malformed, projectAccess, readObject, validationError } from './support';
@@ -85,7 +85,9 @@ export const criteriaHandlers = [
   http.get('*/api/v1/projects/:pid/criteria', ({ request, params }) => {
     const access = projectAccess(request, params.pid, 'member');
     if (access instanceof Response) return access;
-    return HttpResponse.json<Criterion[]>(criteriaOf(access.project.id).map(toCriterion));
+    return HttpResponse.json<ItemList<Criterion>>({
+      items: criteriaOf(access.project.id).map(toCriterion),
+    });
   }),
 
   http.put('*/api/v1/projects/:pid/criteria', async ({ request, params }) => {
@@ -135,6 +137,6 @@ export const criteriaHandlers = [
       ...db.criteria.filter((criterion) => criterion.project_id !== project.id),
       ...replacement,
     ];
-    return HttpResponse.json<Criterion[]>(replacement.map(toCriterion));
+    return HttpResponse.json<ItemList<Criterion>>({ items: replacement.map(toCriterion) });
   }),
 ];

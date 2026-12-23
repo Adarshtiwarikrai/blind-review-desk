@@ -5,7 +5,7 @@ import {
   IMPORT_MAX_LINES,
   IMPORT_MAX_LISTED_ERRORS,
 } from '../../api/hooks/imports';
-import type { ImportBatch, ImportLineError, ImportReport } from '../../api/types';
+import type { ApiErrorBody, ImportBatch, ImportLineError, ImportReport } from '../../api/types';
 import { db, nextId } from '../fixtures/db';
 import type { MockBatch, MockItem } from '../fixtures/items';
 import { apiError, paginate, projectAccess, validationError } from './support';
@@ -14,6 +14,9 @@ type ImportLine = Pick<
   MockItem,
   'external_id' | 'prompt' | 'response' | 'model_label' | 'metadata' | 'priority'
 >;
+
+/** `field` of an error about a line as a whole (docs/SPEC.md section 3.4.1). */
+const WHOLE_LINE = '';
 
 const TEXT_LIMITS = {
   external_id: 120,
@@ -28,7 +31,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** Validate one parsed line against the import line schema of docs/SPEC.md section 3.4. */
 function lineErrors(line: number, value: unknown): ImportLineError[] {
-  if (!isRecord(value)) return [{ line, field: '', issue: 'Must be a JSON object.' }];
+  if (!isRecord(value)) return [{ line, field: WHOLE_LINE, issue: 'must be a JSON object' }];
   const errors: ImportLineError[] = [];
 
   for (const [field, max] of Object.entries(TEXT_LIMITS)) {
@@ -87,43 +90,66 @@ export const importHandlers = [
       return validationError([{ field: 'file', issue: 'Attach a JSONL file.' }]);
     }
     if (file.size > IMPORT_MAX_BYTES) {
-      return apiError(413, 'file_too_large', 'The file is larger than 5 MB.');
+      return apiError(
+        413,
+        'file_too_large',
+        'The file is larger than 5 MB. Split it into smaller files.',
+      );
     }
 
-    const lines = (await file.text()).split('\n').map((line) => line.replace(/\r$/, ''));
-    if (lines[lines.length - 1] === '') lines.pop();
+    // A UTF-8 BOM is tolerated. Blank lines are skipped and not counted, but every line keeps
+    // its physical number; a trailing "\r" is whitespace to JSON.parse.
+    const lines = (await file.text())
+      .replace(/^\uFEFF/, '')
+      .split('\n')
+      .map((text, index) => ({ line: index + 1, text }))
+      .filter(({ text }) => text.trim() !== '');
     if (lines.length > IMPORT_MAX_LINES) {
-      return apiError(413, 'too_many_lines', `The file has more than ${IMPORT_MAX_LINES} lines.`);
+      return apiError(
+        413,
+        'too_many_lines',
+        `The file has more than ${IMPORT_MAX_LINES} lines. Split it into smaller files.`,
+      );
+    }
+    if (lines.length === 0) {
+      return validationError([{ field: 'file', issue: 'the file has no lines' }]);
     }
 
     const errors: ImportLineError[] = [];
     const rejectedLines = new Set<number>();
     const accepted: ImportLine[] = [];
-    const seen = new Set(
+    const stored = new Set(
       db.items.filter((item) => item.project_id === project.id).map((item) => item.external_id),
     );
-    lines.forEach((text, index) => {
-      const line = index + 1;
+    const firstSeen = new Map<string, number>();
+    for (const { line, text } of lines) {
       let value: unknown;
       let found: ImportLineError[];
       try {
         value = JSON.parse(text);
         found = lineErrors(line, value);
       } catch {
-        found = [{ line, field: '', issue: 'Not valid JSON.' }];
+        found = [{ line, field: WHOLE_LINE, issue: 'is not valid JSON' }];
       }
-      if (found.length === 0 && isRecord(value) && seen.has(String(value.external_id))) {
-        found = [{ line, field: 'external_id', issue: 'Duplicate external_id.' }];
+      if (found.length === 0 && isRecord(value)) {
+        const externalId = String(value.external_id);
+        const earlier = firstSeen.get(externalId);
+        if (earlier !== undefined) {
+          found = [{ line, field: 'external_id', issue: `duplicate of line ${earlier}` }];
+        } else if (stored.has(externalId)) {
+          firstSeen.set(externalId, line);
+          found = [{ line, field: 'external_id', issue: 'already exists in this project' }];
+        } else {
+          firstSeen.set(externalId, line);
+        }
       }
       if (found.length > 0) {
         errors.push(...found);
         rejectedLines.add(line);
-        return;
+        continue;
       }
-      const item = value as ImportLine;
-      seen.add(item.external_id);
-      accepted.push(item);
-    });
+      accepted.push(value as ImportLine);
+    }
 
     const report: ImportReport = {
       batch_id: null,
@@ -133,7 +159,22 @@ export const importHandlers = [
       errors: errors.slice(0, IMPORT_MAX_LISTED_ERRORS),
     };
     if (mode === 'strict' && rejectedLines.size > 0) {
-      return HttpResponse.json<ImportReport>({ ...report, accepted: 0 }, { status: 422 });
+      // The report, plus the usual envelope so a generic client can treat it like any error.
+      return HttpResponse.json<ImportReport & ApiErrorBody>(
+        {
+          ...report,
+          accepted: 0,
+          error: {
+            code: 'validation_failed',
+            message: `${report.rejected} of ${report.total_lines} lines are invalid; nothing was imported.`,
+            details: report.errors.map(({ line, field, issue }) => ({
+              field: field === WHOLE_LINE ? `lines.${line}` : `lines.${line}.${field}`,
+              issue,
+            })),
+          },
+        },
+        { status: 422 },
+      );
     }
 
     const batch: MockBatch = {

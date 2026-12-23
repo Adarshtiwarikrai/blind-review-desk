@@ -1,9 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '../client';
-import type { Member, Role } from '../types';
+import type { ItemList, Member, Role } from '../types';
 import { meQueryKey } from './auth';
-import { unwrapList, type ListBody } from './list';
 import { projectKeys } from './projects';
 
 export interface AddMemberInput {
@@ -19,7 +18,7 @@ export function useMembers(projectId: number) {
   return useQuery({
     queryKey: memberKeys.list(projectId),
     queryFn: async ({ signal }) =>
-      unwrapList(await api.get<ListBody<Member>>(`/projects/${projectId}/members`, { signal })),
+      (await api.get<ItemList<Member>>(`/projects/${projectId}/members`, { signal })).items,
   });
 }
 

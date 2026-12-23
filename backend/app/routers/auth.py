@@ -14,7 +14,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
     "/login",
     response_model=UserOut,
     summary="Sign in and receive the session cookie",
-    responses=error_responses(401, 403, 422, 429),
+    responses=error_responses(400, 401, 403, 422, 429),
 )
 def login(body: LoginRequest, response: Response, db: DbSession, clock: Clock) -> UserOut:
     session = auth_service.login(db, email=body.email, password=body.password, now=clock)

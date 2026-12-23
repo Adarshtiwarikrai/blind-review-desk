@@ -39,7 +39,7 @@ def list_members(access: AnyMember, db: DbSession) -> ItemList[MemberOut]:
     response_model=MemberOut,
     status_code=201,
     summary="Add an existing user to the project by email",
-    responses=error_responses(401, 403, 404, 409, 422),
+    responses=error_responses(400, 401, 403, 404, 409, 422),
 )
 def add_member(body: MemberAdd, access: Owner, db: DbSession) -> MemberOut:
     return _to_out(
@@ -57,7 +57,7 @@ def add_member(body: MemberAdd, access: Owner, db: DbSession) -> MemberOut:
     "/{uid}",
     response_model=MemberOut,
     summary="Change a member's role",
-    responses=error_responses(401, 403, 404, 409, 422),
+    responses=error_responses(400, 401, 403, 404, 409, 422),
 )
 def change_role(uid: PathId, body: MemberUpdate, access: Owner, db: DbSession) -> MemberOut:
     return _to_out(
