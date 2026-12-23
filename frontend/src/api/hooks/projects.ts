@@ -14,6 +14,19 @@ export interface CreateProjectInput {
   description: string;
 }
 
+/** Fields of `PATCH /projects/{pid}`. `reviews_per_item` is accepted only while draft. */
+export type UpdateProjectInput = Partial<
+  Pick<
+    Project,
+    | 'name'
+    | 'description'
+    | 'reviews_per_item'
+    | 'lease_minutes'
+    | 'adjudication_threshold'
+    | 'blind_model_labels'
+  >
+>;
+
 /** Projects the caller belongs to (all of them for an admin), newest first, page by page. */
 export function useProjects() {
   return useInfiniteQuery({
@@ -33,12 +46,31 @@ export function useProject(projectId: number) {
 }
 
 export function useCreateProject() {
-  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateProjectInput) => api.post<Project>('/projects', input),
-    onSuccess: (project) => {
-      queryClient.setQueryData(projectKeys.detail(project.id), project);
-      return queryClient.invalidateQueries({ queryKey: projectKeys.list() });
-    },
+    onSuccess: useProjectUpdated(),
+  });
+}
+
+/** Store the project an endpoint returned and refresh the list that shows it. */
+function useProjectUpdated() {
+  const queryClient = useQueryClient();
+  return (project: Project) => {
+    queryClient.setQueryData(projectKeys.detail(project.id), project);
+    return queryClient.invalidateQueries({ queryKey: projectKeys.list() });
+  };
+}
+
+export function useUpdateProject(projectId: number) {
+  return useMutation({
+    mutationFn: (input: UpdateProjectInput) => api.patch<Project>(`/projects/${projectId}`, input),
+    onSuccess: useProjectUpdated(),
+  });
+}
+
+export function useArchiveProject(projectId: number) {
+  return useMutation({
+    mutationFn: () => api.post<Project>(`/projects/${projectId}/archive`),
+    onSuccess: useProjectUpdated(),
   });
 }

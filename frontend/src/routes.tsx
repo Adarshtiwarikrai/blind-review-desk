@@ -7,6 +7,7 @@ import { LoginPage } from './features/auth/LoginPage';
 import { RequireAuth } from './features/auth/RequireAuth';
 import { ProjectLayout } from './features/projects/ProjectLayout';
 import { ProjectOverviewPage } from './features/projects/ProjectOverviewPage';
+import { ProjectSettingsPage } from './features/projects/ProjectSettingsPage';
 import { ProjectsPage } from './features/projects/ProjectsPage';
 
 const navigation = [{ to: '/projects', label: 'Projects' }];
@@ -24,7 +25,10 @@ export const routes: RouteObject[] = [
           {
             path: 'projects/:projectId',
             element: <ProjectLayout />,
-            children: [{ index: true, element: <ProjectOverviewPage /> }],
+            children: [
+              { index: true, element: <ProjectOverviewPage /> },
+              { path: 'settings', element: <ProjectSettingsPage /> },
+            ],
           },
           { path: '*', element: <NotFoundPage /> },
         ],

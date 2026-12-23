@@ -10,6 +10,8 @@ import { LoadingState } from '../../components/LoadingState';
 import { NotFoundPage } from '../../components/NotFoundPage';
 import { PageHeading } from '../../components/PageHeading';
 import { usePageTitle } from '../../components/usePageTitle';
+import { useCurrentUser } from '../auth/CurrentUser';
+import { canManage } from './access';
 import { ROLE_LABEL, STATUS_LABEL, STATUS_TONE } from './labels';
 import styles from './ProjectLayout.module.css';
 
@@ -19,7 +21,12 @@ interface ProjectSection {
   label: string;
 }
 
-const SECTIONS: ProjectSection[] = [{ path: '', label: 'Overview' }];
+function sectionsFor(manages: boolean): ProjectSection[] {
+  return [
+    { path: '', label: 'Overview' },
+    ...(manages ? [{ path: 'settings', label: 'Settings' }] : []),
+  ];
+}
 
 /** The project of the enclosing `ProjectLayout`. */
 export function useProjectContext(): Project {
@@ -36,6 +43,7 @@ export function ProjectLayout() {
 
 function ProjectFrame({ projectId }: { projectId: number }) {
   const project = useProject(projectId);
+  const user = useCurrentUser();
   usePageTitle(project.data?.name ?? 'Project');
 
   if (project.isPending) return <LoadingState label="Loading project…" />;
@@ -78,7 +86,7 @@ function ProjectFrame({ projectId }: { projectId: number }) {
       </header>
       <nav aria-label="Project">
         <ul className={styles.tabs}>
-          {SECTIONS.map((section) => (
+          {sectionsFor(canManage(data, user)).map((section) => (
             <li key={section.path}>
               <NavLink className={styles.tab} to={section.path} end={section.path === ''}>
                 {section.label}

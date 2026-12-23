@@ -129,4 +129,50 @@ export const projectHandlers = [
     if (access instanceof Response) return access;
     return HttpResponse.json<Project>(toProject(access.project, access.user));
   }),
+
+  http.patch('*/api/v1/projects/:pid', async ({ request, params }) => {
+    const access = projectAccess(request, params.pid, ['owner']);
+    if (access instanceof Response) return access;
+    const body = await readObject(request);
+    if (!body) return malformed();
+    const { project, user } = access;
+
+    const details = projectFieldErrors(body);
+    if (details.length > 0) return validationError(details);
+    if (typeof body.name === 'string' && nameTaken(body.name, project.id)) return nameConflict();
+    if (
+      'reviews_per_item' in body &&
+      body.reviews_per_item !== project.reviews_per_item &&
+      project.status !== 'draft'
+    ) {
+      return apiError(
+        409,
+        'project_not_draft',
+        'Reviews per item can only be changed while the project is a draft.',
+      );
+    }
+
+    if (typeof body.name === 'string') project.name = body.name.trim();
+    if (typeof body.description === 'string') project.description = body.description;
+    if (typeof body.reviews_per_item === 'number') project.reviews_per_item = body.reviews_per_item;
+    if (typeof body.lease_minutes === 'number') project.lease_minutes = body.lease_minutes;
+    if (typeof body.adjudication_threshold === 'number') {
+      project.adjudication_threshold = body.adjudication_threshold;
+    }
+    if (typeof body.blind_model_labels === 'boolean') {
+      project.blind_model_labels = body.blind_model_labels;
+    }
+    return HttpResponse.json<Project>(toProject(project, user));
+  }),
+
+  http.post('*/api/v1/projects/:pid/archive', ({ request, params }) => {
+    const access = projectAccess(request, params.pid, ['owner']);
+    if (access instanceof Response) return access;
+    const { project, user } = access;
+    if (project.status !== 'active') {
+      return apiError(409, 'project_not_active', 'Only an active project can be archived.');
+    }
+    project.status = 'archived';
+    return HttpResponse.json<Project>(toProject(project, user));
+  }),
 ];
