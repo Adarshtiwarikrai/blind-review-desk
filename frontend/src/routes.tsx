@@ -5,6 +5,9 @@ import { NotFoundPage } from './components/NotFoundPage';
 import { AccountMenu } from './features/auth/AccountMenu';
 import { LoginPage } from './features/auth/LoginPage';
 import { RequireAuth } from './features/auth/RequireAuth';
+import { ProjectLayout } from './features/projects/ProjectLayout';
+import { ProjectOverviewPage } from './features/projects/ProjectOverviewPage';
+import { ProjectsPage } from './features/projects/ProjectsPage';
 
 const navigation = [{ to: '/projects', label: 'Projects' }];
 
@@ -17,6 +20,12 @@ export const routes: RouteObject[] = [
         element: <AppShell navigation={navigation} account={<AccountMenu />} />,
         children: [
           { index: true, element: <Navigate to="/projects" replace /> },
+          { path: 'projects', element: <ProjectsPage /> },
+          {
+            path: 'projects/:projectId',
+            element: <ProjectLayout />,
+            children: [{ index: true, element: <ProjectOverviewPage /> }],
+          },
           { path: '*', element: <NotFoundPage /> },
         ],
       },

@@ -41,7 +41,9 @@ describe('app shell', () => {
     await user.click(screen.getByRole('link', { name: 'Go to projects' }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/projects'));
-    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus());
+    expect(screen.getByRole('heading', { level: 1, name: 'Projects' })).toHaveFocus();
+    expect(document.title).toBe('Projects · kappa-desk');
+    expect(screen.getByRole('link', { name: 'Projects' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('signs out and leaves no way back to the previous page', async () => {
