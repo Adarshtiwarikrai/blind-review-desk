@@ -25,7 +25,8 @@
 }
 
 .fileInput {
-  max-width: 100%;
+  /* A percentage width lets the native control shrink with a narrow drop zone. */
+  width: 100%;
   padding: var(--space-1);
   border-radius: var(--radius-sm);
 }

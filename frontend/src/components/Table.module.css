@@ -1,5 +1,12 @@
 .scroller {
+  /* Positioned, so visually hidden (absolutely positioned) text in a cell scrolls and is
+     clipped with its cell instead of widening the document. */
+  position: relative;
   overflow-x: auto;
+
+  /* Take the width the layout offers instead of asking for the table's: without this a wide
+     table stretches every grid it is nested in and the page scrolls sideways, not the table. */
+  contain: inline-size;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
 }
