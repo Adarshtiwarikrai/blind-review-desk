@@ -1,0 +1,27 @@
+# Local development stack. `docker compose up --build` is the only step needed on a clean clone:
+# it starts PostgreSQL, applies migrations, seeds demo data when the database is empty, and serves
+# the API on :8000 and the web app on :5173. Host ports can be changed in .env (see .env.example).
+name: kappa-desk
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: kappa
+      POSTGRES_PASSWORD: kappa # local development only
+      POSTGRES_DB: kappa
+    ports:
+      - "${DB_PORT:-54329}:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Over TCP on purpose: the temporary server that runs the init scripts listens on the unix
+      # socket only, so this cannot report healthy before kappa_test exists.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U kappa -d kappa"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db_data:
