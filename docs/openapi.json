@@ -2608,11 +2608,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ImportRejected"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ImportRejected"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ],
+                  "title": "Response 422 Create Import Api V1 Projects  Pid  Imports Post"
                 }
               }
             },
-            "description": "Strict mode found invalid lines: the report, plus the error envelope"
+            "description": "Strict mode found invalid lines: the report, plus the error envelope. Without a report: the upload has no file part or no non-blank line."
           }
         },
         "summary": "Import items from a JSONL file",

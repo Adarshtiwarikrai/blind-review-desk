@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, UploadFile
 from fastapi.responses import JSONResponse
 
 from app.deps import DbSession, Owner
-from app.errors import ErrorBody, ErrorDetail, error_responses
+from app.errors import ErrorBody, ErrorDetail, ErrorEnvelope, error_responses
 from app.pagination import Page, PageParams, page_params
 from app.schemas.imports import ImportBatchOut, ImportMode, ImportRejected, ImportReport
 from app.services import imports as imports_service
@@ -41,8 +41,9 @@ def _rejection(report: Report) -> JSONResponse:
     responses={
         **error_responses(400, 401, 403, 404, 409, 413),
         422: {
-            "model": ImportRejected,
-            "description": "Strict mode found invalid lines: the report, plus the error envelope",
+            "model": ImportRejected | ErrorEnvelope,
+            "description": "Strict mode found invalid lines: the report, plus the error "
+            "envelope. Without a report: the upload has no file part or no non-blank line.",
         },
     },
 )
