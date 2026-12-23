@@ -109,7 +109,7 @@ here; SPEC.md assigns them:
 | Status filter on the project list | Milestone 2, Track B |
 | Item detail page | Milestone 3, Track B (it shows reviews and final scores, which do not exist before then) |
 
-**Bundle size.** The app is one JavaScript chunk of about 134 kB gzip, under the 180 kB target.
+**Bundle size.** The app is one JavaScript chunk of about 133 kB gzip, under the 180 kB target.
 Route-level code splitting is already a Milestone 3 item; splitting now would add loading states
 to maintain for no measurable gain. Revisit when Milestone 2 adds the review screens.
 
