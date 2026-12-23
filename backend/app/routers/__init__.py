@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends
 
 from app.deps import require_csrf_header
-from app.routers import auth, criteria, health, members, projects, users
+from app.routers import auth, criteria, health, imports, members, projects, users
 
 # The CSRF header check runs first on every route, before authentication and validation.
 api_router = APIRouter(dependencies=[Depends(require_csrf_header)])
@@ -13,5 +13,6 @@ api_router.include_router(users.router)
 api_router.include_router(projects.router)
 api_router.include_router(members.router)
 api_router.include_router(criteria.router)
+api_router.include_router(imports.router)
 
 __all__ = ["api_router"]
