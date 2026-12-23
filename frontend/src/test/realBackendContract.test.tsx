@@ -117,7 +117,7 @@ const backendStrictRejection = {
   accepted: 0,
   rejected: 3,
   errors: [
-    { line: 5, field: 'line', issue: 'is not valid JSON' },
+    { line: 5, field: '', issue: 'is not valid JSON' },
     { line: 10, field: 'prompt', issue: 'String should have at least 1 character' },
     { line: 15, field: 'external_id', issue: 'duplicate of line 1' },
   ],
@@ -125,7 +125,7 @@ const backendStrictRejection = {
     code: 'validation_failed',
     message: '3 of 20 lines are invalid; nothing was imported.',
     details: [
-      { field: 'lines.5.line', issue: 'is not valid JSON' },
+      { field: 'lines.5', issue: 'is not valid JSON' },
       { field: 'lines.10.prompt', issue: 'String should have at least 1 character' },
       { field: 'lines.15.external_id', issue: 'duplicate of line 1' },
     ],
@@ -249,16 +249,12 @@ describe('pages against real backend responses', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The file is not valid UTF-8.');
   });
 
-  it.fails(
-    'D3: labels a line the backend rejects as a whole (`field: "line"`) as "Whole line"',
-    async () => {
-      await uploadWith(() => HttpResponse.json(backendStrictRejection, { status: 422 }));
-      await screen.findByRole('table', { name: 'Rejected lines' });
+  it('labels a line the backend rejects as a whole (`field: ""`) as "Whole line"', async () => {
+    await uploadWith(() => HttpResponse.json(backendStrictRejection, { status: 422 }));
+    await screen.findByRole('table', { name: 'Rejected lines' });
 
-      // Today the cell shows the literal field name `line`, as if the file had such a field.
-      expect(rejectedRows()[0]).toEqual(['5', 'Whole line', 'is not valid JSON']);
-    },
-  );
+    expect(rejectedRows()[0]).toEqual(['5', 'Whole line', 'is not valid JSON']);
+  });
 
   it.fails(
     'D4: says why a file without lines was refused instead of "Some fields are invalid."',

@@ -206,7 +206,7 @@ class TestOwnerJourneyAsTheWebAppSendsIt:
             2,
         )
         assert [(error["line"], error["field"]) for error in body["errors"]] == [
-            (2, "line"),
+            (2, ""),
             (3, "prompt"),
         ]
         assert body["error"]["code"] == "validation_failed"

@@ -71,11 +71,11 @@ describe('mock API parity with the backend (D5)', () => {
     expect(errorCode(answer)).toBe('validation_failed');
   });
 
-  it.fails('reports an unparseable line with `field: "line"`', async () => {
+  it('reports an unparseable line with `field: ""`, the whole line', async () => {
     signInAs('olivia@kappa.test');
     const answer = await upload([line('a-1'), '{not json']);
     const { errors } = answer.body as { errors: { line: number; field: string }[] };
-    expect(errors.map((error) => [error.line, error.field])).toEqual([[2, 'line']]);
+    expect(errors.map((error) => [error.line, error.field])).toEqual([[2, '']]);
   });
 
   it.fails('skips blank lines instead of rejecting them, keeping physical numbers', async () => {

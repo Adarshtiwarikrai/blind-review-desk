@@ -26,6 +26,11 @@ MAX_FILENAME_LENGTH = 255
 type Batch = tuple[ImportBatch, User]
 
 
+# The ``field`` of an error about a line as a whole (not JSON, not an object). The empty path
+# addresses the whole value, as elsewhere in the error envelope; no field name is reserved.
+WHOLE_LINE = ""
+
+
 @dataclass(frozen=True, slots=True)
 class LineError:
     line: int
@@ -98,17 +103,17 @@ def _parse(lines: list[tuple[int, str]]) -> _Parsed:
         try:
             value = json.loads(line, parse_constant=_refuse_constant)
         except ValueError:
-            parsed.reject(number, "line", "is not valid JSON")
+            parsed.reject(number, WHOLE_LINE, "is not valid JSON")
             continue
         if not isinstance(value, dict):
-            parsed.reject(number, "line", "must be a JSON object")
+            parsed.reject(number, WHOLE_LINE, "must be a JSON object")
             continue
         try:
             row = ImportLine.model_validate(value)
         except ValidationError as exc:
             for error in exc.errors():
-                location = ".".join(str(part) for part in error["loc"]) or "line"
-                parsed.reject(number, location, error["msg"])
+                location = ".".join(str(part) for part in error["loc"])
+                parsed.reject(number, location or WHOLE_LINE, error["msg"])
             continue
         if row.external_id in first_seen:
             parsed.reject(number, "external_id", f"duplicate of line {first_seen[row.external_id]}")

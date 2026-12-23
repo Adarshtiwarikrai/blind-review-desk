@@ -196,7 +196,7 @@ class TestImport:
         assert response.status_code == 201
         body = response.json()
         assert (body["total_lines"], body["accepted"], body["rejected"]) == (3, 2, 1)
-        assert body["errors"] == [{"line": 4, "field": "line", "issue": "is not valid JSON"}]
+        assert body["errors"] == [{"line": 4, "field": "", "issue": "is not valid JSON"}]
 
     @pytest.mark.parametrize("status", ["draft", "active"])
     def test_allowed_in_draft_and_active_projects(
@@ -276,7 +276,7 @@ class TestModes:
             3,
         )
         assert [(error["line"], error["field"]) for error in body["errors"]] == [
-            (100, "line"),
+            (100, ""),
             (500, "prompt"),
             (999, "external_id"),
         ]
@@ -293,7 +293,7 @@ class TestModes:
         assert error["code"] == "validation_failed"
         assert error["message"] == "3 of 1000 lines are invalid; nothing was imported."
         assert [detail["field"] for detail in error["details"]] == [
-            "lines.100.line",
+            "lines.100",
             "lines.500.prompt",
             "lines.999.external_id",
         ]
@@ -351,10 +351,10 @@ class TestLineValidation:
     @pytest.mark.parametrize(
         ("row", "field"),
         [
-            ("[1, 2, 3]", "line"),
-            ('"just a string"', "line"),
-            ("{'single': 'quotes'}", "line"),
-            ('{"external_id": "a", "prompt": "p", "response": "r", "model_label": NaN}', "line"),
+            ("[1, 2, 3]", ""),
+            ('"just a string"', ""),
+            ("{'single': 'quotes'}", ""),
+            ('{"external_id": "a", "prompt": "p", "response": "r", "model_label": NaN}', ""),
             ({key: value for key, value in line().items() if key != "prompt"}, "prompt"),
             (line(external_id=""), "external_id"),
             (line(external_id="x" * 121), "external_id"),
