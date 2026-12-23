@@ -128,7 +128,7 @@ class TestReplace:
         response = owner_client.put(criteria_url(project), json=body)
 
         assert response.status_code == 200
-        first, second = response.json()["criteria"]
+        first, second = response.json()["items"]
         assert first == {
             "id": first["id"],
             "position": 1,
@@ -164,7 +164,7 @@ class TestReplace:
         )
 
         assert response.status_code == 200
-        assert [(c["position"], c["key"]) for c in response.json()["criteria"]] == [
+        assert [(c["position"], c["key"]) for c in response.json()["items"]] == [
             (1, "three"),
             (2, "one"),
         ]
@@ -178,7 +178,7 @@ class TestReplace:
         response = owner_client.put(criteria_url(project), json={"criteria": []})
 
         assert response.status_code == 200
-        assert response.json() == {"criteria": []}
+        assert response.json() == {"items": []}
 
     def test_ordinal_labels_are_optional_and_returned_sorted(
         self, owner_client: TestClient, project: Project
@@ -189,7 +189,7 @@ class TestReplace:
             criteria_url(project), json={"criteria": [ordinal(labels=labels)]}
         )
 
-        assert response.json()["criteria"][0]["labels"] == [
+        assert response.json()["items"][0]["labels"] == [
             {"value": 1, "label": "Poor"},
             {"value": 5, "label": "Excellent"},
         ]
@@ -232,7 +232,7 @@ class TestReplaceValidation:
             (ordinal(key="has-dash"), "key"),
             (ordinal(key="x" * 32), "key"),
             (ordinal(title="  "), "title"),
-            (ordinal(title="x" * 121), "title"),
+            (ordinal(title="x" * 201), "title"),
             (ordinal(description="x" * 2001), "description"),
             (ordinal(kind="interval"), "kind"),
             (ordinal(scale_min=3, scale_max=3), "scale_max"),

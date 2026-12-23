@@ -1,10 +1,8 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 
 from app.deps import AnyMember, DbSession, Owner, PathId
 from app.errors import error_responses
-from app.pagination import Page, PageParams, page_params
+from app.schemas.base import ItemList
 from app.schemas.members import MemberAdd, MemberOut, MemberUpdate
 from app.services import members as members_service
 from app.services.members import Member
@@ -27,16 +25,13 @@ def _to_out(row: Member) -> MemberOut:
 
 @router.get(
     "",
-    response_model=Page[MemberOut],
-    summary="Members of the project",
-    responses=error_responses(400, 401, 404, 422),
+    response_model=ItemList[MemberOut],
+    summary="Every member of the project",
+    responses=error_responses(401, 404, 422),
 )
-def list_members(
-    access: AnyMember, db: DbSession, page: Annotated[PageParams, Depends(page_params)]
-) -> Page[MemberOut]:
-    return members_service.list_members(db, project_id=access.project.id, page=page).to_page(
-        _to_out
-    )
+def list_members(access: AnyMember, db: DbSession) -> ItemList[MemberOut]:
+    members = members_service.list_members(db, project_id=access.project.id)
+    return ItemList(items=[_to_out(member) for member in members])
 
 
 @router.post(

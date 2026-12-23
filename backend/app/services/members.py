@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.models import ProjectMember, User
-from app.pagination import PageParams, Slice, cut_page, decode_id_cursor, encode_cursor
 from app.repos import audit as audit_repo
 from app.repos import members as members_repo
 from app.repos import projects as projects_repo
@@ -18,14 +17,8 @@ def _last_owner() -> ApiError:
     return ApiError.conflict("last_owner", "A project must keep at least one owner.")
 
 
-def list_members(db: Session, *, project_id: int, page: PageParams) -> Slice[Member]:
-    rows = members_repo.list_page(
-        db,
-        project_id=project_id,
-        after_user_id=decode_id_cursor(page.cursor),
-        limit=page.limit + 1,
-    )
-    return cut_page(rows, page.limit, lambda row: encode_cursor(row[0].user_id))
+def list_members(db: Session, *, project_id: int) -> list[Member]:
+    return members_repo.list_all(db, project_id)
 
 
 def add_member(db: Session, *, project_id: int, email: str, role: str, actor_id: int) -> Member:

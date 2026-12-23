@@ -128,7 +128,7 @@ class TestList:
 
         assert response.status_code == 200
         body = response.json()
-        assert body["next_cursor"] is None
+        assert list(body) == ["items"]
         assert [
             {key: item[key] for key in ("user_id", "email", "display_name", "role")}
             for item in body["items"]
@@ -147,32 +147,6 @@ class TestList:
             },
         ]
         assert all(item["added_at"].endswith("Z") for item in body["items"])
-
-    def test_pages_by_cursor(
-        self,
-        as_user: ClientFactory,
-        make_project: ProjectFactory,
-        make_user: UserFactory,
-        owner: User,
-    ) -> None:
-        reviewers = tuple(make_user() for _ in range(4))
-        big = make_project(owner, reviewers=reviewers)
-        client = as_user(owner)
-
-        first = client.get(members_url(big), params={"limit": 3}).json()
-        second = client.get(
-            members_url(big), params={"limit": 3, "cursor": first["next_cursor"]}
-        ).json()
-
-        seen = [item["user_id"] for item in first["items"] + second["items"]]
-        assert seen == sorted([owner.id, *(user.id for user in reviewers)])
-        assert second["next_cursor"] is None
-
-    def test_bad_cursor_is_400(self, owner_client: TestClient, project: Project) -> None:
-        response = owner_client.get(members_url(project), params={"cursor": "nope"})
-
-        assert response.status_code == 400
-        assert error_code(response) == "invalid_cursor"
 
 
 class TestAdd:

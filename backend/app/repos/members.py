@@ -30,19 +30,14 @@ def get(db: Session, *, project_id: int, user_id: int) -> tuple[ProjectMember, U
     return None if row is None else (row[0], row[1])
 
 
-def list_page(
-    db: Session, *, project_id: int, after_user_id: int | None, limit: int
-) -> list[tuple[ProjectMember, User]]:
-    """Members with their user in one joined query, in user id order."""
+def list_all(db: Session, project_id: int) -> list[tuple[ProjectMember, User]]:
+    """Every member with their user in one joined query, in user id order."""
     statement = (
         select(ProjectMember, User)
         .join(User, User.id == ProjectMember.user_id)
         .where(ProjectMember.project_id == project_id)
         .order_by(ProjectMember.user_id)
-        .limit(limit)
     )
-    if after_user_id is not None:
-        statement = statement.where(ProjectMember.user_id > after_user_id)
     return [(row[0], row[1]) for row in db.execute(statement)]
 
 

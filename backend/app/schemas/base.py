@@ -28,6 +28,13 @@ class RequestModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ItemList[T](BaseModel):
+    """A complete, unpaginated list. It is wrapped in an object, like a page, so fields can be
+    added later without breaking clients."""
+
+    items: list[T]
+
+
 class ResponseModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

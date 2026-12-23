@@ -27,12 +27,12 @@ MAX_SCALE_WIDTH = 9
 CriterionKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,30}$")]
 Title = Annotated[
     str,
-    StringConstraints(strip_whitespace=True, min_length=1, max_length=120, pattern=r"^[^\x00]*$"),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00]*$"),
 ]
 Description = Annotated[str, no_nul_text(max_length=2000)]
 LabelText = Annotated[
     str,
-    StringConstraints(strip_whitespace=True, min_length=1, max_length=80, pattern=r"^[^\x00]*$"),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00]*$"),
 ]
 ScalePoint = Annotated[int, Field(ge=-32768, le=32767)]
 # Stored as numeric(5,2).
@@ -131,7 +131,3 @@ class CriterionOut(BaseModel):
     labels: list[LabelOut]
     weight: float
     rationale_required: bool
-
-
-class CriteriaOut(BaseModel):
-    criteria: list[CriterionOut]
