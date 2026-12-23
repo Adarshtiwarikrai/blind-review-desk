@@ -30,9 +30,10 @@ Title = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00]*$"),
 ]
 Description = Annotated[str, no_nul_text(max_length=2000)]
+# A label is the caption beside one point of the scale, not a description (SPEC 3.4.1).
 LabelText = Annotated[
     str,
-    StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=r"^[^\x00]*$"),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=80, pattern=r"^[^\x00]*$"),
 ]
 ScalePoint = Annotated[int, Field(ge=-32768, le=32767)]
 # Stored as numeric(5,2).

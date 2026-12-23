@@ -316,6 +316,30 @@ class TestReplaceValidation:
         assert owner_client.put(criteria_url(project), json=body).status_code == 422
 
 
+class TestLabelLength:
+    """A scale label is at most 80 characters, the limit the rubric editor enforces."""
+
+    def test_80_characters_are_accepted(self, owner_client: TestClient, project: Project) -> None:
+        body = {"criteria": [ordinal(labels=[{"value": 1, "label": "x" * 80}])]}
+
+        response = owner_client.put(criteria_url(project), json=body)
+
+        assert response.status_code == 200
+        assert response.json()["items"][0]["labels"] == [{"value": 1, "label": "x" * 80}]
+
+    def test_81_characters_are_a_field_error(
+        self, owner_client: TestClient, project: Project
+    ) -> None:
+        body = {"criteria": [ordinal(labels=[{"value": 1, "label": "x" * 81}])]}
+
+        response = owner_client.put(criteria_url(project), json=body)
+
+        assert response.status_code == 422
+        assert [detail["field"] for detail in response.json()["error"]["details"]] == [
+            "criteria.0.labels.0.label"
+        ]
+
+
 class TestUpdate:
     def test_rewords_a_criterion_even_after_publishing(
         self, as_user: ClientFactory, make_project: ProjectFactory, owner: User, db: Session

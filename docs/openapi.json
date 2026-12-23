@@ -736,7 +736,7 @@
         "additionalProperties": false,
         "properties": {
           "label": {
-            "maxLength": 200,
+            "maxLength": 80,
             "minLength": 1,
             "pattern": "^[^\\x00]*$",
             "title": "Label",
