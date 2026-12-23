@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (ruff, mypy, pytest)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: kappa
+          POSTGRES_PASSWORD: kappa
+          POSTGRES_DB: kappa_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U kappa -d kappa_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://kappa:kappa@localhost:5432/kappa_test
+      TEST_DATABASE_URL: postgresql+psycopg://kappa:kappa@localhost:5432/kappa_test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Enable citext in the test database
+        run: psql "postgresql://kappa:kappa@localhost:5432/kappa_test" -c "CREATE EXTENSION IF NOT EXISTS citext"
+      - name: Lint
+        run: uv run ruff check .
+      - name: Format check
+        run: uv run ruff format --check .
+      - name: Type check
+        run: uv run mypy app
+      - name: Tests (coverage gate 85% on app/)
+        run: uv run pytest -q --cov=app
+      - name: Coverage gate 100% on app/stats/
+        run: uv run coverage report --include='app/stats/*' --fail-under=100
+
+  frontend:
+    name: Frontend (eslint, tsc, vitest, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint and format check
+        run: npm run lint
+      - name: Type check
+        run: npm run typecheck
+      - name: Tests
+        run: npm test -- --run
+      - name: Build
+        run: npm run build
+      - name: Report gzip size of the JavaScript bundles
+        run: |
+          {
+            echo "### JavaScript bundle size (gzip)"
+            echo
+            echo "| File | Bytes |"
+            echo "|---|---:|"
+            total=0
+            for file in dist/assets/*.js; do
+              size=$(gzip -9 -c "$file" | wc -c)
+              total=$((total + size))
+              echo "| $(basename "$file") | $size |"
+            done
+            echo "| **total** | **$total** |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  smoke:
+    name: Smoke (docker compose)
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the stack
+        run: docker compose up -d --build --wait
+      - name: Smoke test
+        run: ./scripts/smoke.sh
+      - name: Service logs
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
