@@ -102,7 +102,7 @@ function DialogPanel({ title, onClose, children, footer }: Omit<DialogProps, 'op
         aria-labelledby={titleId}
         tabIndex={-1}
       >
-        <header className={styles.header}>
+        <div className={styles.header}>
           <h2 className={styles.title} id={titleId}>
             {title}
           </h2>
@@ -122,9 +122,9 @@ function DialogPanel({ title, onClose, children, footer }: Omit<DialogProps, 'op
               />
             </svg>
           </button>
-        </header>
+        </div>
         <div className={styles.body}>{children}</div>
-        {footer !== undefined && <footer className={styles.footer}>{footer}</footer>}
+        {footer !== undefined && <div className={styles.footer}>{footer}</div>}
       </div>
     </div>
   );
