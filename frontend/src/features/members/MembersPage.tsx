@@ -1,12 +1,7 @@
 import { useRef, useState } from 'react';
 
-import {
-  useChangeMemberRole,
-  useMembers,
-  useRemoveMember,
-  type Member,
-} from '../../api/hooks/members';
-import type { Role } from '../../api/types';
+import { useChangeMemberRole, useMembers, useRemoveMember } from '../../api/hooks/members';
+import type { Member, Role } from '../../api/types';
 import { Button } from '../../components/Button';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EmptyState } from '../../components/EmptyState';

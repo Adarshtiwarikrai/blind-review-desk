@@ -1,4 +1,4 @@
-import type { ImportBatch } from '../../api/hooks/imports';
+import type { ImportBatch } from '../../api/types';
 import { ACTIVE_PROJECT_ID } from './projects';
 
 export interface MockBatch extends ImportBatch {
@@ -36,6 +36,7 @@ export function seedBatches(): MockBatch[] {
       total_lines: SEED_ITEM_COUNT,
       accepted: SEED_ITEM_COUNT,
       rejected: 0,
+      uploaded_by: { id: 2, display_name: 'Olivia Owner' },
       created_at: '2026-01-05T14:10:00Z',
     },
   ];

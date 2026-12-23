@@ -1,6 +1,7 @@
 import { Link, useSearchParams } from 'react-router-dom';
 
-import { useItems, type ItemFilters, type ItemSummary } from '../../../api/hooks/items';
+import { useItems, type ItemFilters } from '../../../api/hooks/items';
+import type { ItemSummary } from '../../../api/types';
 import { Alert } from '../../../components/Alert';
 import { Badge, type BadgeTone } from '../../../components/Badge';
 import { Button } from '../../../components/Button';

@@ -1,7 +1,6 @@
 import { http, HttpResponse } from 'msw';
 
-import type { CriterionInput } from '../../api/hooks/criteria';
-import type { ApiErrorDetail, Criterion } from '../../api/types';
+import type { ApiErrorDetail, Criterion, CriterionInput } from '../../api/types';
 import type { MockCriterion } from '../fixtures/criteria';
 import { db, nextId } from '../fixtures/db';
 import { apiError, malformed, projectAccess, readObject, validationError } from './support';

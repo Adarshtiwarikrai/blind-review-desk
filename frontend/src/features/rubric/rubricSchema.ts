@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
-import type { CriterionInput } from '../../api/hooks/criteria';
-import type { Criterion } from '../../api/types';
+import type { Criterion, CriterionInput } from '../../api/types';
 
 /** The most scale points a criterion can have: `scale_max - scale_min <= 9`. */
 export const MAX_SCALE_POINTS = 10;

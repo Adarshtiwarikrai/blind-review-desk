@@ -1,5 +1,5 @@
 /**
- * The API contract shared by both tracks: docs/SPEC.md section 3.4, verbatim.
+ * The API contract shared by both tracks: docs/SPEC.md sections 3.4 and 3.4.1, verbatim.
  *
  * Mock handlers, fixtures, hooks and components all import from here, so a change to a shape is a
  * contract change and goes through the principal.
@@ -29,6 +29,11 @@ export interface Page<T> {
   next_cursor: string | null;
 }
 
+/** A complete list that is not paginated (members, criteria): every row, no cursor. */
+export interface ItemList<T> {
+  items: T[];
+}
+
 export interface Health {
   status: 'ok';
 }
@@ -42,6 +47,25 @@ export interface User {
   email: string;
   display_name: string;
   is_admin: boolean;
+}
+
+export interface Membership {
+  project_id: number;
+  role: Role;
+}
+
+/** Answer of `GET /auth/me`: the current user and the projects they belong to. */
+export interface Me extends User {
+  memberships: Membership[];
+}
+
+/** A project member: the membership joined with the user it belongs to. */
+export interface Member {
+  user_id: number;
+  email: string;
+  display_name: string;
+  role: Role;
+  added_at: string;
 }
 
 export interface Project {
@@ -70,6 +94,79 @@ export interface Criterion {
   labels: { value: number; label: string }[];
   weight: number;
   rationale_required: boolean;
+}
+
+/** A criterion as sent to the API: its place in the list is its position, and ids are assigned. */
+export type CriterionInput = Omit<Criterion, 'id' | 'position'>;
+
+export interface ImportLineError {
+  /** Physical 1-based line number in the uploaded file. */
+  line: number;
+  /** The offending field of the line; `""` when the line as a whole is unusable. */
+  field: string;
+  issue: string;
+}
+
+/** Validation report of one upload. At most 100 errors are listed; `rejected` is the true count. */
+export interface ImportReport {
+  /** `null` when nothing was stored (a file rejected in strict mode). */
+  batch_id: number | null;
+  total_lines: number;
+  accepted: number;
+  rejected: number;
+  errors: ImportLineError[];
+}
+
+/** One entry of the import history. */
+export interface ImportBatch {
+  id: number;
+  filename: string;
+  total_lines: number;
+  accepted: number;
+  rejected: number;
+  uploaded_by: { id: number; display_name: string };
+  created_at: string;
+}
+
+export type ItemStatus = 'open' | 'needs_adjudication' | 'resolved';
+
+/** A row of `GET /projects/{pid}/items`. The full prompt and response are on the detail. */
+export interface ItemSummary {
+  id: number;
+  external_id: string;
+  model_label: string;
+  status: ItemStatus;
+  priority: number;
+  reviews_needed: number;
+  submitted_count: number;
+  /** 0 to 1; `null` until every required review is in. */
+  disagreement: number | null;
+  /** The first 200 characters of the prompt. */
+  prompt_preview: string;
+  created_at: string;
+}
+
+/** `GET /projects/{pid}/items/{iid}`: the item with its submitted reviews and final scores. */
+export interface ItemDetail extends Omit<ItemSummary, 'prompt_preview'> {
+  prompt: string;
+  response: string;
+  metadata: Record<string, unknown>;
+  reviews: {
+    assignment_id: number;
+    reviewer: { id: number; display_name: string };
+    submitted_at: string;
+    duration_seconds: number | null;
+    comment: string;
+    scores: { criterion_id: number; value: number; rationale: string }[];
+  }[];
+  final_scores: {
+    criterion_id: number;
+    value: number;
+    source: 'consensus' | 'adjudicated';
+    adjudicator_id: number | null;
+    note: string;
+    decided_at: string;
+  }[];
 }
 
 export interface DraftScore {

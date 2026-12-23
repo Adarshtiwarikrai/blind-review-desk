@@ -1,6 +1,7 @@
 import { http } from 'msw';
 
-import { ITEM_STATUSES, type ItemSummary } from '../../api/hooks/items';
+import { ITEM_STATUSES } from '../../api/hooks/items';
+import type { ItemSummary } from '../../api/types';
 import { db } from '../fixtures/db';
 import type { MockItem } from '../fixtures/items';
 import { paginate, projectAccess, validationError } from './support';
@@ -15,6 +16,7 @@ function toSummary(item: MockItem): ItemSummary {
     reviews_needed,
     submitted_count,
     disagreement,
+    prompt,
     created_at,
   } = item;
   return {
@@ -26,6 +28,7 @@ function toSummary(item: MockItem): ItemSummary {
     reviews_needed,
     submitted_count,
     disagreement,
+    prompt_preview: prompt.slice(0, 200),
     created_at,
   };
 }

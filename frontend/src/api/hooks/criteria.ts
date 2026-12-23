@@ -1,11 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '../client';
-import type { Criterion } from '../types';
+import type { Criterion, CriterionInput } from '../types';
 import { unwrapList, type ListBody } from './list';
-
-/** A criterion as sent to the API: its place in the list is its position, and ids are assigned. */
-export type CriterionInput = Omit<Criterion, 'id' | 'position'>;
 
 export const criteriaKeys = {
   list: (projectId: number) => ['projects', 'criteria', projectId] as const,

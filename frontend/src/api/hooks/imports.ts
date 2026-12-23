@@ -2,7 +2,7 @@ import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-q
 
 import { api } from '../client';
 import { isApiError } from '../errors';
-import type { Page } from '../types';
+import type { ImportBatch, ImportReport, Page } from '../types';
 import { itemKeys } from './items';
 import { projectKeys } from './projects';
 
@@ -12,33 +12,6 @@ export type ImportMode = 'strict' | 'skip_invalid';
 export const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
 export const IMPORT_MAX_LINES = 5000;
 export const IMPORT_MAX_LISTED_ERRORS = 100;
-
-export interface ImportLineError {
-  /** 1-based line number in the uploaded file. */
-  line: number;
-  field: string;
-  issue: string;
-}
-
-/** Validation report of one upload. At most `IMPORT_MAX_LISTED_ERRORS` errors are listed. */
-export interface ImportReport {
-  /** `null` when nothing was stored (a file rejected in strict mode). */
-  batch_id: number | null;
-  total_lines: number;
-  accepted: number;
-  rejected: number;
-  errors: ImportLineError[];
-}
-
-/** One entry of the import history. */
-export interface ImportBatch {
-  id: number;
-  filename: string;
-  total_lines: number;
-  accepted: number;
-  rejected: number;
-  created_at: string;
-}
 
 export interface ImportOutcome {
   /** `false` when strict mode rejected the whole file; the report then says why. */

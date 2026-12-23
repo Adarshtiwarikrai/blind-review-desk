@@ -2,17 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 
 import { api } from '../client';
 import { ApiError, isApiError } from '../errors';
-import type { Role, User } from '../types';
-
-export interface Membership {
-  project_id: number;
-  role: Role;
-}
-
-/** Answer of `GET /auth/me`: the current user and the projects they belong to. */
-export interface Me extends User {
-  memberships: Membership[];
-}
+import type { Me, User } from '../types';
 
 export interface Credentials {
   email: string;

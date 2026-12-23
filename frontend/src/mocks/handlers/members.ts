@@ -1,7 +1,6 @@
 import { http, HttpResponse } from 'msw';
 
-import type { Member } from '../../api/hooks/members';
-import type { Role } from '../../api/types';
+import type { Member, Role } from '../../api/types';
 import { db } from '../fixtures/db';
 import type { MockMember } from '../fixtures/projects';
 import {

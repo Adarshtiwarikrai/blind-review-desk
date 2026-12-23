@@ -1,6 +1,7 @@
 import { forwardRef } from 'react';
 
-import type { ImportLineError, ImportOutcome } from '../../api/hooks/imports';
+import type { ImportOutcome } from '../../api/hooks/imports';
+import type { ImportLineError } from '../../api/types';
 import { Alert } from '../../components/Alert';
 import { Table, type Column } from '../../components/Table';
 import styles from './ImportReportView.module.css';

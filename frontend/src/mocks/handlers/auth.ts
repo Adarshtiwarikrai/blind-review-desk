@@ -1,7 +1,6 @@
 import { http, HttpResponse } from 'msw';
 
-import type { Me } from '../../api/hooks/auth';
-import type { User } from '../../api/types';
+import type { Me, User } from '../../api/types';
 import { db, setSession } from '../fixtures/db';
 import type { MockUser } from '../fixtures/users';
 import {

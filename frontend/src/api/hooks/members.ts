@@ -1,19 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '../client';
-import type { Role } from '../types';
+import type { Member, Role } from '../types';
 import { meQueryKey } from './auth';
 import { unwrapList, type ListBody } from './list';
 import { projectKeys } from './projects';
-
-/** A project member: the membership joined with the user it belongs to. */
-export interface Member {
-  user_id: number;
-  email: string;
-  display_name: string;
-  role: Role;
-  added_at: string;
-}
 
 export interface AddMemberInput {
   email: string;

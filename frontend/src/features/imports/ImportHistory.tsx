@@ -1,4 +1,5 @@
-import { useImports, type ImportBatch } from '../../api/hooks/imports';
+import { useImports } from '../../api/hooks/imports';
+import type { ImportBatch } from '../../api/types';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { formatDateTime } from '../../components/format';

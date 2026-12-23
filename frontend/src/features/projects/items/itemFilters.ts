@@ -1,4 +1,5 @@
-import { ITEM_STATUSES, type ItemFilters, type ItemStatus } from '../../../api/hooks/items';
+import { ITEM_STATUSES, type ItemFilters } from '../../../api/hooks/items';
+import type { ItemStatus } from '../../../api/types';
 
 export const ITEM_STATUS_LABEL: Record<ItemStatus, string> = {
   open: 'Open',

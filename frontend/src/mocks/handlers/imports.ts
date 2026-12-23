@@ -4,10 +4,8 @@ import {
   IMPORT_MAX_BYTES,
   IMPORT_MAX_LINES,
   IMPORT_MAX_LISTED_ERRORS,
-  type ImportBatch,
-  type ImportLineError,
-  type ImportReport,
 } from '../../api/hooks/imports';
+import type { ImportBatch, ImportLineError, ImportReport } from '../../api/types';
 import { db, nextId } from '../fixtures/db';
 import type { MockBatch, MockItem } from '../fixtures/items';
 import { apiError, paginate, projectAccess, validationError } from './support';
@@ -63,8 +61,8 @@ function lineErrors(line: number, value: unknown): ImportLineError[] {
 }
 
 function toBatch(batch: MockBatch): ImportBatch {
-  const { id, filename, total_lines, accepted, rejected, created_at } = batch;
-  return { id, filename, total_lines, accepted, rejected, created_at };
+  const { id, filename, total_lines, accepted, rejected, uploaded_by, created_at } = batch;
+  return { id, filename, total_lines, accepted, rejected, uploaded_by, created_at };
 }
 
 export const importHandlers = [
@@ -145,6 +143,7 @@ export const importHandlers = [
       total_lines: report.total_lines,
       accepted: report.accepted,
       rejected: report.rejected,
+      uploaded_by: { id: access.user.id, display_name: access.user.display_name },
       created_at: new Date().toISOString(),
     };
     db.batches.push(batch);

@@ -189,6 +189,9 @@ Conventions (apply to every endpoint):
   Status codes: 400 malformed, 401 `unauthenticated`, 403 `forbidden`, 404 `not_found` (also used when the caller is not a
   member, to avoid leaking project existence), 409 state conflicts, 413 too large, 422 `validation_failed`, 429 `account_locked`.
   No stack traces in responses; unhandled errors return 500 `internal_error` with a `request_id` that is also logged.
+  Every non-2xx response carries this envelope, without exception. The full list of codes is in section 3.4.1.
+- **Text**: no text input (body field, query parameter, import line) may contain a NUL character (U+0000); it is
+  rejected with 422 like any other invalid value (a NUL in the login email or password is an ordinary 401 `invalid_credentials`).
 - **Pagination**: keyset only. Query `limit` (1..100, default 25) and `cursor` (opaque base64url of the sort key and id).
   Response `{"items": [...], "next_cursor": "..." | null}`. An undecodable cursor is 400 `invalid_cursor`. No offset, no total count.
 - **Time**: ISO 8601 UTC strings. **Ids**: JSON numbers.
@@ -246,6 +249,7 @@ Import line schema (one JSON object per line, UTF-8, file <= 5 MB, <= 5000 lines
 Response: `{batch_id, total_lines, accepted, rejected, errors: [{line, field, issue}]}` with at most 100 errors listed.
 `strict` (default): any invalid or duplicate line rejects the whole file with 422 and the same report body. `skip_invalid`: valid lines are inserted.
 Imports are allowed in `draft` and `active`. `reviews_needed` is copied from the project at import time.
+The details of the report, of the 422 and of the 413 answers are fixed in section 3.4.1.
 
 Shapes that both tracks must agree on (Track B writes these into `frontend/src/api/types.ts` in Milestone 0):
 
@@ -273,6 +277,105 @@ interface ModelStats { models: { model_label: string; n_items: number;
   criteria: { criterion_id: number; n: number; mean: number | null; ci_low: number | null; ci_high: number | null;
     distribution: Record<string, number> }[] }[] }
 ```
+
+#### 3.4.1 Contract details settled at the Milestone 1 review
+
+Section 3.4 left these open; the two tracks read them differently. They are now part of the contract. The backend,
+`frontend/src/api/types.ts` and the MSW mocks must all agree with this section, and `docs/openapi.json` is the
+machine-readable form: frontend tests validate every mock response against it, and `make check` fails when it is stale.
+
+**Lists that are not paginated** (`GET /projects/{pid}/members`, `GET` and `PUT /projects/{pid}/criteria`) answer
+`{"items": [...]}` with every row and no `next_cursor`. A bare array is not part of the contract. Members are ordered by
+user id, criteria by `position`. Users and items are listed by id ascending; projects and imports newest first.
+
+**`PUT /projects/{pid}/criteria`** takes `{"criteria": [CriterionInput, ...]}` (0 to 50 entries). A `CriterionInput` is a
+`Criterion` without `id` and `position`: the order sent is the position (1..n) and ids are reassigned. Validation errors
+are reported per field as `criteria.<index>.<field>` (0-based index, for example `criteria.1.scale_max`,
+`criteria.0.labels.2.label`); a duplicate key is reported on every entry that carries it.
+
+**Request bodies**: unknown fields are 422 on every body. In a PATCH, `null` or an absent field means "leave unchanged";
+a PATCH with no field at all is 422. A body that is not valid JSON is 400 `malformed_request`.
+
+**Created resources**: `POST /users`, `/projects`, `/projects/{pid}/members` and `/projects/{pid}/imports` answer 201.
+
+**Import report** (`POST /projects/{pid}/imports`):
+- Lines are split on `\n`; a trailing `\r` and a UTF-8 BOM are tolerated. Blank lines are skipped and not counted in
+  `total_lines`, but `line` is always the physical 1-based line number in the file.
+- `rejected` counts bad lines; `errors` holds one entry per problem (a line with two problems appears twice), at most 100.
+- `field` is the name of the offending field of the line, or the empty string `""` when the line as a whole is unusable
+  (not JSON, or not a JSON object). Clients show `""` as "Whole line". (The empty path addresses the whole value, as
+  everywhere else in the envelope; no field name is reserved for it.)
+- 201: the report, `batch_id` set. In `skip_invalid` mode this is also the answer when no line was valid.
+- 422 in `strict` mode with at least one bad line: nothing is stored and the body is the report (`batch_id: null`,
+  `accepted: 0`) **plus** the standard envelope under `error` (`validation_failed`, `details[].field` =
+  `lines.<line>.<field>`, or `lines.<line>` for a whole line), so a generic client can treat it like any other error.
+- 422 without a report (`error.details = [{"field": "file", "issue": ...}]`): the upload has no file part or no
+  non-blank line. Clients must show the `issue`.
+- 413 names the limit that was exceeded, because the remedy differs: `file_too_large` (the file is over 5 MB),
+  `too_many_lines` (more than 5000 non-blank lines). `payload_too_large` is the transport-level answer to any request
+  body over 6 MB, given before the body is parsed; a client should treat it like `file_too_large`.
+- 400 `invalid_encoding`: the file is not UTF-8. 409 `project_archived`: imports into an archived project.
+  409 `import_conflict`: another import stored one of the same external ids concurrently; nothing stored, retry.
+
+**Error codes** (complete for Milestone 1; a new code is a contract change):
+
+| Status | Codes |
+|---|---|
+| 400 | `malformed_request` (body is not JSON), `invalid_cursor`, `invalid_encoding`, `bad_request` (anything else) |
+| 401 | `unauthenticated` (no or dead session), `invalid_credentials` (failed login) |
+| 403 | `forbidden`, `csrf_header_missing` |
+| 404 | `not_found`, `user_not_found` (add member by unknown email) |
+| 405 / 415 | `method_not_allowed` / `unsupported_media_type` |
+| 409 | `email_taken`, `cannot_demote_self` (an admin removing their own admin flag), `project_name_taken`, `project_not_draft` (publish, or changing `reviews_per_item`, outside draft), `rubric_empty`, `rubric_frozen`, `project_not_active` (archive outside active), `project_archived`, `already_member`, `last_owner`, `import_conflict` |
+| 413 | `file_too_large`, `too_many_lines`, `payload_too_large` |
+| 422 | `validation_failed` |
+| 429 | `account_locked` |
+| 500 | `internal_error` |
+
+**Limits** (both sides validate them; the frontend validates before sending):
+
+| Field | Limit |
+|---|---|
+| user `email` | at most 254 characters, `local@domain.tld` shape; compared case-insensitively |
+| user `display_name` | 1-80 characters after trimming |
+| user `password` | 10-128 characters |
+| project `name` | 3-80 after trimming; `description` at most 2000 |
+| project `adjudication_threshold` | 0..1, at most 3 decimals; `reviews_per_item` 1..5; `lease_minutes` 5..240 |
+| criterion `title` | 1-200 after trimming; `description` at most 2000 |
+| criterion `labels[].label` | 1-80 after trimming (a label is a caption beside a radio button, not a description) |
+| criterion `weight` | greater than 0, at most 999.99, at most 2 decimals |
+| criterion scale | integers within smallint; `scale_max - scale_min` between 1 and 9 |
+| rubric | at most 50 criteria |
+| list filters | users `q` at most 254; items `q` at most 120, `model_label` 1-60 |
+| pagination | `limit` 1..100; `cursor` at most 512 characters; an integer in a cursor outside bigint is `invalid_cursor` |
+| path ids | integers 1..2^63-1, anything else is 422 |
+
+**Shapes** added to `frontend/src/api/types.ts` by this review (they were declared beside the frontend hooks before):
+
+```ts
+interface ItemList<T> { items: T[] }
+interface Membership { project_id: number; role: Role }
+interface Me extends User { memberships: Membership[] }
+interface Member { user_id: number; email: string; display_name: string; role: Role; added_at: string }
+type CriterionInput = Omit<Criterion, 'id' | 'position'>;
+interface ImportLineError { line: number; field: string; issue: string }
+interface ImportReport { batch_id: number | null; total_lines: number; accepted: number; rejected: number;
+  errors: ImportLineError[] }
+interface ImportBatch { id: number; filename: string; total_lines: number; accepted: number; rejected: number;
+  uploaded_by: { id: number; display_name: string }; created_at: string }
+type ItemStatus = 'open' | 'needs_adjudication' | 'resolved';
+interface ItemSummary { id: number; external_id: string; model_label: string; status: ItemStatus; priority: number;
+  reviews_needed: number; submitted_count: number; disagreement: number | null; prompt_preview: string; created_at: string }
+interface ItemDetail extends Omit<ItemSummary, 'prompt_preview'> { prompt: string; response: string;
+  metadata: Record<string, unknown>;
+  reviews: { assignment_id: number; reviewer: { id: number; display_name: string }; submitted_at: string;
+    duration_seconds: number | null; comment: string;
+    scores: { criterion_id: number; value: number; rationale: string }[] }[];
+  final_scores: { criterion_id: number; value: number; source: 'consensus' | 'adjudicated';
+    adjudicator_id: number | null; note: string; decided_at: string }[] }
+```
+
+`prompt_preview` is the first 200 characters of the prompt.
 
 ### 3.5 Key algorithms
 
@@ -462,6 +565,19 @@ Mock handlers must enforce the same validation rules and error codes as the cont
 
 **Integration check (tester, after both merge):** stack up with real API, log in as seeded owner, repeat Track B item 2 against the real backend, extend `scripts/smoke.sh` to cover login -> create project -> put criteria -> publish -> import -> list items.
 
+**Scope decision (principal, at the Milestone 1 review).** Four endpoints that Track A provides have no screen in the
+Track B feature list above, and Track B did not build one. None of them is part of Milestone 1; each is now assigned
+explicitly so it cannot fall between milestones:
+
+| Screen | Endpoint | Carried into |
+|---|---|---|
+| Edit a criterion's title and description after publishing | `PATCH /projects/{pid}/criteria/{cid}` | Milestone 2, Track B |
+| User administration (list with prefix search, create, rename, admin flag, password reset) | `/users` | Milestone 2, Track B |
+| Status filter on the project list | `GET /projects?status=` | Milestone 2, Track B |
+| Item detail page (reviews and final scores) | `GET /projects/{pid}/items/{iid}` | Milestone 3, Track B |
+
+Until the user administration screen exists, accounts are created through the API or the seed.
+
 ### Milestone 2: Review loop (concurrent queue and keyboard-first scoring)
 
 **Track A (backend)**
@@ -477,8 +593,8 @@ Mock handlers must enforce the same validation rules and error codes as the cont
   6. pytest total >= 110 tests.
 
 **Track B (frontend)**
-- Features: reviewer home (queue summary, "Start reviewing", resume active assignment); review workspace: two-pane layout (prompt and response left, rubric right) that collapses to one column under 900 px, criterion cards as radio groups, rationale fields, required markers, progress indicator, lease countdown with a warning at 2 minutes (announced once via aria-live), draft autosave (debounced 800 ms, "Saved"/"Saving"/"Offline, will retry" status), heartbeat every 60 s while the tab is visible, submit-and-next flow, release ("Skip"), recovery dialog on `lease_expired` that offers to re-claim and restores the draft from memory, empty-queue state; review history list with read-only detail. Keyboard map (shown in a `?` help dialog, disabled while typing in a text field): `1`-`9` set the value of the focused criterion, `j`/`k` or Down/Up move between criteria, `r` focus rationale, `Ctrl/Cmd+Enter` submit, `s` skip, `?` help.
-- Owns: `frontend/src/features/review/**`, `frontend/src/api/hooks/{queue,assignments}.ts`, `frontend/src/mocks/handlers/{queue,assignments}.ts`; may add shared components under `frontend/src/components/` and routes in `routes.tsx`.
+- Features: reviewer home (queue summary, "Start reviewing", resume active assignment); review workspace: two-pane layout (prompt and response left, rubric right) that collapses to one column under 900 px, criterion cards as radio groups, rationale fields, required markers, progress indicator, lease countdown with a warning at 2 minutes (announced once via aria-live), draft autosave (debounced 800 ms, "Saved"/"Saving"/"Offline, will retry" status), heartbeat every 60 s while the tab is visible, submit-and-next flow, release ("Skip"), recovery dialog on `lease_expired` that offers to re-claim and restores the draft from memory, empty-queue state; review history list with read-only detail. Carried over from Milestone 1 (see the scope decision there): a dialog on the read-only rubric view that lets an owner edit a criterion's title and description after publishing; an admin-only "Users" page (list with `q` prefix search and "Load more", create dialog, edit dialog for name, admin flag and password reset; 409 `email_taken` and `cannot_demote_self` shown on the form); a status filter on the project list. Keyboard map (shown in a `?` help dialog, disabled while typing in a text field): `1`-`9` set the value of the focused criterion, `j`/`k` or Down/Up move between criteria, `r` focus rationale, `Ctrl/Cmd+Enter` submit, `s` skip, `?` help.
+- Owns: `frontend/src/features/review/**`, `frontend/src/features/users/**`, `frontend/src/api/hooks/{queue,assignments,users}.ts`, `frontend/src/mocks/handlers/{queue,assignments,users}.ts`; may add shared components under `frontend/src/components/`, routes in `routes.tsx`, and edit `frontend/src/features/{rubric,projects}/**` and `frontend/src/mocks/handlers/{criteria,projects}.ts` for the carried-over screens.
 - Depends on: the endpoints Track A provides this milestone. The mock must simulate lease expiry (configurable short lease) and 422 on submit.
 - Acceptance:
   1. Test: a user completes a 4-criterion review using only keyboard events and the submit request body equals the expected payload exactly.
@@ -487,6 +603,7 @@ Mock handlers must enforce the same validation rules and error codes as the cont
   4. Test: shortcuts do nothing while focus is inside a textarea; `Esc` leaves the textarea and re-enables them.
   5. Submit is blocked with field-level messages when a required rationale is empty; server 422 `details` are mapped onto the right fields.
   6. axe: zero violations on workspace, help dialog, empty state. Frontend test total >= 85.
+  7. Carried over: page tests with axe for the Users page (create, edit, reset password, `email_taken`), the criterion wording dialog (a `PATCH` with only the changed fields) and the project status filter; a non-admin opening `/users` sees the 403 note and no request is made.
 
 **Integration check:** two browser profiles logged in as two seeded reviewers claim simultaneously and receive different items; one finishes 5 reviews end to end by keyboard; `scripts/smoke.sh` extended with claim -> draft -> submit and a check that item counts changed.
 
@@ -506,7 +623,7 @@ Mock handlers must enforce the same validation rules and error codes as the cont
   7. pytest total >= 150.
 
 **Track B (frontend)**
-- Features: owner dashboard with three tabs (proper tablist semantics, arrow-key navigation): Progress (status bar, per-reviewer table, 14-day throughput bar chart), Agreement (alpha per criterion with interpretation bands: < 0.667 "unreliable", 0.667-0.8 "tentative", >= 0.8 "reliable", shown as text plus icon and never colour alone; reviewer-pair heatmap as an SVG grid backed by a real `<table>` alternative toggled by a "View as table" button; null cells labelled "not enough shared items"), Models (per-criterion mean with CI whiskers, sortable table); adjudication queue list and decision screen (reviews in aligned columns, disagreeing criteria highlighted, model label revealed, decision radios pre-filled with the consensus candidate, mandatory note, "Save and next"); export button (download via blob, disabled with a reason when there are no resolved items); audit log page; role-aware navigation (menu items and routes hidden or blocked per role, with a 403 page); route-level code splitting with `React.lazy`; reduced-motion support; final accessibility pass.
+- Features: owner dashboard with three tabs (proper tablist semantics, arrow-key navigation): Progress (status bar, per-reviewer table, 14-day throughput bar chart), Agreement (alpha per criterion with interpretation bands: < 0.667 "unreliable", 0.667-0.8 "tentative", >= 0.8 "reliable", shown as text plus icon and never colour alone; reviewer-pair heatmap as an SVG grid backed by a real `<table>` alternative toggled by a "View as table" button; null cells labelled "not enough shared items"), Models (per-criterion mean with CI whiskers, sortable table); adjudication queue list and decision screen (reviews in aligned columns, disagreeing criteria highlighted, model label revealed, decision radios pre-filled with the consensus candidate, mandatory note, "Save and next"); export button (download via blob, disabled with a reason when there are no resolved items); audit log page; item detail page reached from the items table (prompt, response, metadata, every submitted review with its scores, final scores; carried over from Milestone 1); role-aware navigation (menu items and routes hidden or blocked per role, with a 403 page); route-level code splitting with `React.lazy`; reduced-motion support; final accessibility pass.
 - Owns: `frontend/src/features/{analytics,adjudication}/**`, `frontend/src/features/projects/audit/**`, `frontend/src/components/charts/**`, `frontend/src/api/hooks/{stats,adjudication,export,audit}.ts`, `frontend/src/mocks/handlers/{stats,adjudication,export,audit}.ts`.
 - Depends on: the endpoints Track A provides this milestone.
 - Acceptance:

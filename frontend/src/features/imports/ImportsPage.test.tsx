@@ -228,6 +228,7 @@ describe('import history', () => {
         total_lines: 10,
         accepted: 10,
         rejected: 0,
+        uploaded_by: { id: 2, display_name: 'Olivia Owner' },
         created_at: '2026-02-01T10:00:00Z',
       });
     }
