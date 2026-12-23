@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { expectNoAxeViolations } from '../test/utils';
-import { TOAST_DURATION_MS, ToastProvider, useToast } from './Toast';
+import { Dialog } from './Dialog';
+import { MAX_TOASTS, TOAST_DURATION_MS, ToastProvider, useToast } from './Toast';
 
 function Trigger({ tone }: { tone: 'success' | 'error' }) {
   const showToast = useToast();
@@ -69,5 +70,122 @@ describe('Toast', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
     expect(screen.queryByText('Project created.')).not.toBeInTheDocument();
+  });
+
+  describe('an error that stays must not get in the way (QA defect D8)', () => {
+    function Notify({ message = 'Could not remove the member.' }: { message?: string }) {
+      const showToast = useToast();
+      return (
+        <button type="button" onClick={() => showToast({ tone: 'error', message })}>
+          Fail
+        </button>
+      );
+    }
+
+    function Numbered() {
+      const showToast = useToast();
+      let count = 0;
+      return (
+        <button
+          type="button"
+          onClick={() => showToast({ tone: 'error', message: `Problem ${++count}.` })}
+        >
+          Fail
+        </button>
+      );
+    }
+
+    const inset = () => document.documentElement.style.getPropertyValue('--toast-inset');
+
+    it('is dismissed with Escape from anywhere on the page, newest first', () => {
+      render(
+        <ToastProvider>
+          <Numbered />
+        </ToastProvider>,
+      );
+      const trigger = screen.getByRole('button', { name: 'Fail' });
+      fireEvent.click(trigger);
+      fireEvent.click(trigger);
+      trigger.focus();
+
+      const dismissButtons = screen.getAllByRole('button', { name: 'Dismiss notification' });
+      expect(dismissButtons[0]).not.toHaveAttribute('aria-keyshortcuts');
+      expect(dismissButtons[1]).toHaveAttribute('aria-keyshortcuts', 'Escape');
+
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(screen.queryByText('Problem 2.')).not.toBeInTheDocument();
+      expect(screen.getByText('Problem 1.')).toBeInTheDocument();
+
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(screen.queryByText('Problem 1.')).not.toBeInTheDocument();
+      expect(trigger).toHaveFocus();
+    });
+
+    it('leaves Escape to an open dialog', () => {
+      const onClose = vi.fn();
+      render(
+        <ToastProvider>
+          <Notify />
+          <Dialog open title="Remove member" onClose={onClose}>
+            <p>Are you sure?</p>
+          </Dialog>
+        </ToastProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Fail', hidden: true }));
+
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Could not remove the member.')).toBeInTheDocument();
+    });
+
+    it('keeps room under the page while shown, and gives it back afterwards', () => {
+      const { unmount } = render(
+        <ToastProvider>
+          <Notify />
+        </ToastProvider>,
+      );
+      expect(inset()).toBe('');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Fail' }));
+      expect(inset()).toMatch(/^\d+px$/);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+      expect(inset()).toBe('');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Fail' }));
+      unmount();
+      expect(inset()).toBe('');
+    });
+
+    it('shows a repeated message once', () => {
+      render(
+        <ToastProvider>
+          <Notify />
+        </ToastProvider>,
+      );
+      const trigger = screen.getByRole('button', { name: 'Fail' });
+
+      fireEvent.click(trigger);
+      fireEvent.click(trigger);
+      fireEvent.click(trigger);
+
+      expect(screen.getAllByText('Could not remove the member.')).toHaveLength(1);
+    });
+
+    it(`shows at most ${MAX_TOASTS} at once, dropping the oldest`, () => {
+      render(
+        <ToastProvider>
+          <Numbered />
+        </ToastProvider>,
+      );
+      const trigger = screen.getByRole('button', { name: 'Fail' });
+      for (let index = 0; index < MAX_TOASTS + 2; index += 1) fireEvent.click(trigger);
+
+      const shown = within(screen.getByRole('region', { name: 'Notifications' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent);
+      expect(shown).toEqual(['Error: Problem 3.', 'Error: Problem 4.', 'Error: Problem 5.']);
+    });
   });
 });

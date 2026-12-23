@@ -1,3 +1,9 @@
+/* While toasts are shown the page ends that much lower, so nothing under them is out of reach:
+   whatever a toast covers can be scrolled clear of it. Set by ToastProvider. */
+:global(body) {
+  padding-bottom: var(--toast-inset, 0);
+}
+
 .region {
   position: fixed;
   right: var(--space-4);
