@@ -58,7 +58,7 @@ no request is made on that user's behalf.
 | `Dialog`, `ConfirmDialog`               | modal, portal, focus trap, Esc and backdrop close, focus returns to the opener |
 | `Table`                                 | typed columns, caption, row headers; scrolls sideways inside a focusable region |
 | `Pagination`                            | "Load more" for keyset lists, a polite count, an inline error with retry for a failed next page |
-| `Toast` (`ToastProvider`, `useToast`)   | polite `aria-live` region named "Notifications"; each toast is dismissible |
+| `Toast` (`ToastProvider`, `useToast`)   | polite `aria-live` region named "Notifications". Success leaves after 6 s; an error stays until dismissed (its button, or Escape from anywhere unless a dialog is open). The page keeps room under its content while toasts show, so nothing under one is out of reach; a repeated message is shown once, at most 3 at a time |
 | `LoadingState` `EmptyState` `ErrorState` | the three non-data states every async view renders; `ErrorState` has Retry |
 | `Alert` `Badge` `Spinner` `PageHeading` | small building blocks                                                |
 
@@ -73,6 +73,7 @@ Everything is reachable with Tab / Shift+Tab and operated with Enter or Space. B
 | ------------------------- | ---------------------------- | ------------------------------------------------ |
 | Anywhere                  | Tab from the top of the page | reveals "Skip to main content"                   |
 | Any dialog                | Esc                          | closes it; focus returns to the control that opened it |
+| Anywhere, no dialog open  | Esc                          | dismisses the newest notification                |
 | Any dialog                | Tab / Shift+Tab              | cycle inside the dialog only                     |
 | Any form                  | Enter in a text field        | submits                                          |
 | Rubric editor, in a criterion | Alt+Up / Alt+Down        | moves that criterion; focus stays on the same control and the move is announced |
