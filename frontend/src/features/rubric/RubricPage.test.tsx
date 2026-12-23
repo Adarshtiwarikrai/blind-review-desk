@@ -145,6 +145,10 @@ describe('rubric builder', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
     expect(db.criteria.filter((c) => c.project_id === DRAFT_PROJECT_ID)).toHaveLength(3);
+    // Saving re-creates the inputs; focus must stay where the user pressed Enter.
+    expect(
+      within(card(/^Criterion 3 Verdict/)).getByRole('textbox', { name: /category 2/i }),
+    ).toHaveFocus();
   });
 
   it('loads the saved rubric into the editor without accessibility violations', async () => {

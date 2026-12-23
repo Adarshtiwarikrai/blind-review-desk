@@ -60,7 +60,9 @@ export function RubricEditor({ projectId, projectName, criteria }: RubricEditorP
   const [announcement, setAnnouncement] = useState('');
   const [unmappedIssues, setUnmappedIssues] = useState<string[]>([]);
 
-  // Runs after every render: the target only exists once React has committed the new order.
+  // Keyed on the rows, not on every render: the target only exists once React has committed
+  // the new rows, and an earlier render (the form turning clean after a save, say) would
+  // otherwise spend the request on an input that is about to be replaced.
   useEffect(() => {
     const pending = pendingFocus.current;
     if (!pending) return;
@@ -72,7 +74,7 @@ export function RubricEditor({ projectId, projectName, criteria }: RubricEditorP
             `[data-criterion-index="${pending.index}"] ${pending.selector}`,
           );
     target?.focus();
-  });
+  }, [fields]);
 
   const nameOf = useCallback(
     (index: number) => getValues(`criteria.${index}.title`).trim() || `Criterion ${index + 1}`,
@@ -163,6 +165,17 @@ export function RubricEditor({ projectId, projectName, criteria }: RubricEditorP
     setUnmappedIssues([]);
     replace.mutate(values.criteria.map(toCriterionInput), {
       onSuccess: (saved) => {
+        // reset() gives every row a new id, so React re-creates the inputs and the browser drops
+        // focus to the page. Put it back on the control the user saved from.
+        const active = document.activeElement;
+        const card = active?.closest<HTMLElement>('[data-criterion-index]');
+        const name = active?.getAttribute('name');
+        if (card && name) {
+          pendingFocus.current = {
+            index: Number(card.dataset.criterionIndex),
+            selector: `[name="${name}"]`,
+          };
+        }
         reset(toForm(saved));
         showToast({ tone: 'success', message: 'Rubric saved.' });
       },
