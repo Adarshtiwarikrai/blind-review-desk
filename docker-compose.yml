@@ -23,5 +23,38 @@ services:
       timeout: 3s
       retries: 20
 
+  api:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://kappa:kappa@db:5432/kappa}
+      TEST_DATABASE_URL: ${TEST_DATABASE_URL:-postgresql+psycopg://kappa:kappa@db:5432/kappa_test}
+      SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-7}
+      SEED_ON_START: ${SEED_ON_START:-1}
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        uv run alembic upgrade head
+        if [ "$$SEED_ON_START" = "1" ]; then uv run python -m app.seed --if-empty; fi
+        exec uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - ./backend:/app
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/healthz', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
 volumes:
   db_data:
