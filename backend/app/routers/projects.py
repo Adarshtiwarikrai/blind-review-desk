@@ -58,7 +58,7 @@ def list_projects(
     response_model=ProjectOut,
     status_code=201,
     summary="Create a draft project; the caller becomes its owner",
-    responses=error_responses(401, 403, 409, 422),
+    responses=error_responses(400, 401, 403, 409, 422),
 )
 def create_project(body: ProjectCreate, user: SignedIn, db: DbSession) -> ProjectOut:
     return _to_out(projects_service.create_project(db, data=body, user_id=user.id))
@@ -78,7 +78,7 @@ def get_project(access: AnyMember, db: DbSession) -> ProjectOut:
     "/{pid}",
     response_model=ProjectOut,
     summary="Edit name, description and settings",
-    responses=error_responses(401, 403, 404, 409, 422),
+    responses=error_responses(400, 401, 403, 404, 409, 422),
 )
 def update_project(body: ProjectUpdate, access: Owner, db: DbSession) -> ProjectOut:
     return _to_out(

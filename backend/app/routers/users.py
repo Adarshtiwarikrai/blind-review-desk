@@ -32,7 +32,7 @@ def list_users(
     response_model=UserOut,
     status_code=201,
     summary="Create a user account",
-    responses=error_responses(401, 403, 409, 422),
+    responses=error_responses(400, 401, 403, 409, 422),
 )
 def create_user(body: UserCreate, _: Admin, db: DbSession) -> UserOut:
     return UserOut.model_validate(users_service.create_user(db, body))
@@ -42,7 +42,7 @@ def create_user(body: UserCreate, _: Admin, db: DbSession) -> UserOut:
     "/{user_id}",
     response_model=UserOut,
     summary="Change a user's name or admin flag, or reset the password",
-    responses=error_responses(401, 403, 404, 409, 422),
+    responses=error_responses(400, 401, 403, 404, 409, 422),
 )
 def update_user(user_id: PathId, body: UserUpdate, admin: Admin, db: DbSession) -> UserOut:
     user = users_service.update_user(db, user_id=user_id, data=body, actor_id=admin.id)
