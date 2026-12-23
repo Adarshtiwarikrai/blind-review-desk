@@ -1,13 +1,10 @@
 /**
  * Milestone 1 integration check: the pages against the answers of the REAL backend.
  *
- * Every other test runs against the MSW handlers in `src/mocks`, which were written before the
- * backend existed and differ from it in places (see docs/backend.md and the M1 test report).
  * Here the mock is overridden, request by request, with bodies captured from the FastAPI
- * service, so the shapes the two tracks never exercised together are pinned.
- *
- * Defects found by the integration pass assert the CORRECT behaviour and are marked `it.fails`
- * with their id from `_specs/kappa-desk-M1-test-report.md`; remove the marker with the fix.
+ * service (and updated to docs/SPEC.md section 3.4.1 where the review changed the contract),
+ * so the shapes the two tracks never exercised together stay pinned. Like every mocked answer,
+ * these bodies are also validated against docs/openapi.json by `src/test/contract.ts`.
  */
 import { screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
@@ -217,13 +214,13 @@ describe('pages against real backend responses', () => {
     expect(screen.queryByText(/the file was not imported/i)).not.toBeInTheDocument();
   });
 
-  it('shows the backend message for 413 `payload_too_large` (the mock uses other codes)', async () => {
+  it('shows the backend message for 413 `too_many_lines`, which says what to do', async () => {
     await uploadWith(() =>
       HttpResponse.json(
         {
           error: {
-            code: 'payload_too_large',
-            message: 'The file has more than 5000 lines.',
+            code: 'too_many_lines',
+            message: 'The file has more than 5000 lines. Split it into smaller files.',
             details: [],
           },
         },
@@ -232,7 +229,7 @@ describe('pages against real backend responses', () => {
     );
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The file was not imported. The file has more than 5000 lines.',
+      'The file was not imported. The file has more than 5000 lines. Split it into smaller files.',
     );
   });
 
@@ -256,24 +253,41 @@ describe('pages against real backend responses', () => {
     expect(rejectedRows()[0]).toEqual(['5', 'Whole line', 'is not valid JSON']);
   });
 
-  it.fails(
-    'D4: says why a file without lines was refused instead of "Some fields are invalid."',
-    async () => {
-      await uploadWith(() =>
-        HttpResponse.json(
-          {
-            error: {
-              code: 'validation_failed',
-              message: 'Some fields are invalid.',
-              details: [{ field: 'file', issue: 'the file has no lines' }],
-            },
+  it('says why a file without lines was refused instead of "Some fields are invalid."', async () => {
+    await uploadWith(() =>
+      HttpResponse.json(
+        {
+          error: {
+            code: 'validation_failed',
+            message: 'Some fields are invalid.',
+            details: [{ field: 'file', issue: 'the file has no lines' }],
           },
-          { status: 422 },
-        ),
-      );
+        },
+        { status: 422 },
+      ),
+    );
 
-      const alert = await screen.findByRole('alert');
-      expect(alert).toHaveTextContent(/the file has no lines/i);
-    },
-  );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The file was not imported. The file has no lines.',
+    );
+  });
+
+  it('words the transport-level size cap as the file limit it is to the user', async () => {
+    await uploadWith(() =>
+      HttpResponse.json(
+        {
+          error: {
+            code: 'payload_too_large',
+            message: 'The request body is too large.',
+            details: [],
+          },
+        },
+        { status: 413 },
+      ),
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The file was not imported. The file is larger than 5 MB. Split it into smaller files.',
+    );
+  });
 });

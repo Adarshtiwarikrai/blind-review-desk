@@ -9,10 +9,10 @@ import {
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
 import { cx } from '../../components/cx';
-import { errorMessage } from '../../components/ErrorState';
 import { Field } from '../../components/Field';
 import { Radio } from '../../components/inputs';
 import styles from './ImportForm.module.css';
+import { importFailureReason } from './importFailure';
 import { ImportReportView } from './ImportReportView';
 
 const EXAMPLE_LINE =
@@ -167,7 +167,7 @@ export function ImportForm({ projectId, archived }: ImportFormProps) {
 
         {upload.isError && (
           <Alert tone="error" role="alert">
-            The file was not imported. {errorMessage(upload.error)}
+            The file was not imported. {importFailureReason(upload.error)}
           </Alert>
         )}
 
