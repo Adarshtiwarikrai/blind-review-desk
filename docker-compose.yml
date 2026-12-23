@@ -56,5 +56,23 @@ services:
       retries: 20
       start_period: 10s
 
+  web:
+    build: ./frontend
+    environment:
+      VITE_API_MOCK: ${VITE_API_MOCK:-0}
+    ports:
+      - "${WEB_PORT:-5173}:5173"
+    volumes:
+      - ./frontend:/app
+      # Named volume so the bind mount above does not hide the image's node_modules.
+      - web_node_modules:/app/node_modules
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5173/ || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
 volumes:
   db_data:
+  web_node_modules:
