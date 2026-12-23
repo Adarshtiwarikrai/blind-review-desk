@@ -68,6 +68,14 @@ export function useUpdateProject(projectId: number) {
   });
 }
 
+/** draft -> active. Freezes the rubric; the project needs at least one criterion. */
+export function usePublishProject(projectId: number) {
+  return useMutation({
+    mutationFn: () => api.post<Project>(`/projects/${projectId}/publish`),
+    onSuccess: useProjectUpdated(),
+  });
+}
+
 export function useArchiveProject(projectId: number) {
   return useMutation({
     mutationFn: () => api.post<Project>(`/projects/${projectId}/archive`),

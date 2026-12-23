@@ -165,6 +165,20 @@ export const projectHandlers = [
     return HttpResponse.json<Project>(toProject(project, user));
   }),
 
+  http.post('*/api/v1/projects/:pid/publish', ({ request, params }) => {
+    const access = projectAccess(request, params.pid, ['owner']);
+    if (access instanceof Response) return access;
+    const { project, user } = access;
+    if (project.status !== 'draft') {
+      return apiError(409, 'project_not_draft', 'Only a draft project can be published.');
+    }
+    if (!db.criteria.some((criterion) => criterion.project_id === project.id)) {
+      return apiError(409, 'rubric_empty', 'Add at least one criterion before publishing.');
+    }
+    project.status = 'active';
+    return HttpResponse.json<Project>(toProject(project, user));
+  }),
+
   http.post('*/api/v1/projects/:pid/archive', ({ request, params }) => {
     const access = projectAccess(request, params.pid, ['owner']);
     if (access instanceof Response) return access;

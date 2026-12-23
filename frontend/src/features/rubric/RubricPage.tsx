@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { useCriteria } from '../../api/hooks/criteria';
 import { Alert } from '../../components/Alert';
@@ -20,6 +20,13 @@ export function RubricPage() {
   const isDraft = project.status === 'draft';
   const editable = isDraft && canManage(project, user);
 
+  // Publishing replaces the editor, and the button that had focus, with the read-only view.
+  const wasDraft = useRef(isDraft);
+  useEffect(() => {
+    if (wasDraft.current && !isDraft) headingRef.current?.focus();
+    wasDraft.current = isDraft;
+  }, [isDraft]);
+
   return (
     <section className={styles.page}>
       <PageHeading
@@ -40,7 +47,7 @@ export function RubricPage() {
           retrying={criteria.isFetching}
         />
       ) : editable ? (
-        <RubricEditor projectId={project.id} criteria={criteria.data} />
+        <RubricEditor projectId={project.id} projectName={project.name} criteria={criteria.data} />
       ) : (
         <>
           <Alert tone="info">

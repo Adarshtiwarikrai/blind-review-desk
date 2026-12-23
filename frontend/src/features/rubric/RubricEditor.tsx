@@ -11,6 +11,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { errorMessage } from '../../components/ErrorState';
 import { useToast } from '../../components/Toast';
 import { CriterionCard } from './CriterionCard';
+import { PublishRubric } from './PublishRubric';
 import styles from './RubricEditor.module.css';
 import {
   emptyCriterion,
@@ -23,6 +24,7 @@ import {
 
 interface RubricEditorProps {
   projectId: number;
+  projectName: string;
   /** The saved rubric the editor starts from. */
   criteria: Criterion[];
 }
@@ -42,7 +44,7 @@ const toForm = (criteria: Criterion[]): RubricForm => ({ criteria: criteria.map(
  * (buttons, or Alt+ArrowUp / Alt+ArrowDown from anywhere inside a criterion) and the whole
  * ordered list is saved in one request, as the API replaces the rubric atomically.
  */
-export function RubricEditor({ projectId, criteria }: RubricEditorProps) {
+export function RubricEditor({ projectId, projectName, criteria }: RubricEditorProps) {
   const replace = useReplaceCriteria(projectId);
   const showToast = useToast();
   const form = useForm<RubricForm>({
@@ -238,6 +240,12 @@ export function RubricEditor({ projectId, criteria }: RubricEditorProps) {
           </div>
         </div>
       </form>
+      <PublishRubric
+        projectId={projectId}
+        projectName={projectName}
+        savedCount={criteria.length}
+        hasUnsavedChanges={formState.isDirty}
+      />
     </FormProvider>
   );
 }
