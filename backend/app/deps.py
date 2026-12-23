@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import Depends, Request, Response
+from fastapi import Depends, Path, Request, Response
 from sqlalchemy.orm import Session
 
 from app.config import get_settings, now
@@ -23,6 +23,8 @@ _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _MAX_TOKEN_LENGTH = 128
 
 DbSession = Annotated[Session, Depends(get_db)]
+# Ids in paths must fit a PostgreSQL bigint; anything else is a 422, not a database error.
+PathId = Annotated[int, Path(ge=1, le=2**63 - 1)]
 Clock = Annotated[datetime, Depends(now)]
 
 
@@ -94,6 +96,15 @@ def current_user(request: Request, response: Response, db: DbSession, clock: Clo
 
 
 SignedIn = Annotated[CurrentUser, Depends(current_user)]
+
+
+def require_admin(user: SignedIn) -> CurrentUser:
+    if not user.is_admin:
+        raise ApiError.forbidden()
+    return user
+
+
+Admin = Annotated[CurrentUser, Depends(require_admin)]
 
 
 def require_project_role(*roles: ProjectRole) -> Callable[..., CurrentUser]:

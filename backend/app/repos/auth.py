@@ -48,3 +48,7 @@ def delete_expired_sessions(db: Session, *, user_id: int, now: datetime) -> None
     db.execute(
         delete(UserSession).where(UserSession.user_id == user_id, UserSession.expires_at <= now)
     )
+
+
+def delete_sessions_of(db: Session, user_id: int) -> None:
+    db.execute(delete(UserSession).where(UserSession.user_id == user_id))
