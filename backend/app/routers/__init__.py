@@ -1,10 +1,19 @@
 """Routers: HTTP only. Parse the request, call one service, shape the response."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from app.routers import health
+from app.deps import require_csrf_header
+from app.routers import auth, criteria, health, imports, items, members, projects, users
 
-api_router = APIRouter()
+# The CSRF header check runs first on every route, before authentication and validation.
+api_router = APIRouter(dependencies=[Depends(require_csrf_header)])
 api_router.include_router(health.router)
+api_router.include_router(auth.router)
+api_router.include_router(users.router)
+api_router.include_router(projects.router)
+api_router.include_router(members.router)
+api_router.include_router(criteria.router)
+api_router.include_router(imports.router)
+api_router.include_router(items.router)
 
 __all__ = ["api_router"]

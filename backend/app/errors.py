@@ -84,6 +84,11 @@ class ApiError(Exception):
         return cls(422, "validation_failed", "Some fields are invalid.", details)
 
 
+def error_responses(*status_codes: int) -> dict[int | str, dict[str, Any]]:
+    """OpenAPI ``responses`` entries declaring the error envelope for each status code."""
+    return {status: {"model": ErrorEnvelope} for status in status_codes}
+
+
 def request_id_of(request: Request) -> str | None:
     value: str | None = getattr(request.state, "request_id", None)
     return value

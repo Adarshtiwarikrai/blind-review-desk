@@ -8,6 +8,7 @@ row on the page. Clients treat it as opaque. Repositories turn the decoded value
 import base64
 import binascii
 import json
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -62,6 +63,39 @@ def decode_cursor(cursor: str, *, size: int) -> list[CursorValue]:
     ):
         raise _invalid_cursor()
     return values
+
+
+def decode_id_cursor(cursor: str | None) -> int | None:
+    """Decode the cursor of a list sorted by id alone; ``None`` means the first page."""
+    if cursor is None:
+        return None
+    (value,) = decode_cursor(cursor, size=1)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _invalid_cursor()
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class Slice[T]:
+    """One page of rows as the service layer sees it, before the router shapes the response."""
+
+    items: list[T]
+    next_cursor: str | None
+
+    def to_page[S](self, convert: Callable[[T], S]) -> Page[S]:
+        return Page(items=[convert(item) for item in self.items], next_cursor=self.next_cursor)
+
+
+def cut_page[T](rows: Sequence[T], limit: int, cursor_of: Callable[[T], str]) -> Slice[T]:
+    """Turn ``limit + 1`` fetched rows into a page.
+
+    Fetching one extra row tells whether another page exists without a count query; the cursor
+    is built from the last row that is actually returned.
+    """
+    if len(rows) > limit:
+        items = list(rows[:limit])
+        return Slice(items=items, next_cursor=cursor_of(items[-1]))
+    return Slice(items=list(rows), next_cursor=None)
 
 
 def _invalid_cursor() -> ApiError:
