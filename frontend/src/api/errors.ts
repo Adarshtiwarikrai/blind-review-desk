@@ -6,6 +6,7 @@ interface ApiErrorInit {
   message: string;
   details?: ApiErrorDetail[];
   requestId?: string;
+  body?: unknown;
 }
 
 /**
@@ -17,14 +18,21 @@ export class ApiError extends Error {
   readonly code: string;
   readonly details: ApiErrorDetail[];
   readonly requestId: string | undefined;
+  /**
+   * The parsed response body, whatever its shape. Most callers never need it; it exists for the
+   * few endpoints that answer an error status with a payload of their own (a rejected import
+   * returns its line report with 422).
+   */
+  readonly body: unknown;
 
-  constructor({ status, code, message, details = [], requestId }: ApiErrorInit) {
+  constructor({ status, code, message, details = [], requestId, body }: ApiErrorInit) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.details = details;
     this.requestId = requestId;
+    this.body = body;
   }
 }
 
@@ -55,11 +63,13 @@ export function toApiError(status: number, body: unknown): ApiError {
       message: error.message,
       details: parseDetails(error.details),
       requestId: typeof error.request_id === 'string' ? error.request_id : undefined,
+      body,
     });
   }
   return new ApiError({
     status,
     code: 'unexpected_response',
     message: `The server answered ${status} without an error description.`,
+    body,
   });
 }

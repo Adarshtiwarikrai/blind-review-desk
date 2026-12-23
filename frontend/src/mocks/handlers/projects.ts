@@ -2,6 +2,7 @@ import { http, HttpResponse } from 'msw';
 
 import type { ApiErrorDetail, Project } from '../../api/types';
 import { db, nextId } from '../fixtures/db';
+import type { MockItem } from '../fixtures/items';
 import type { MockProject } from '../fixtures/projects';
 import type { MockUser } from '../fixtures/users';
 import {
@@ -17,11 +18,19 @@ import {
 
 const STATUSES: readonly string[] = ['draft', 'active', 'archived'];
 
+function countItems(projectId: number, status: MockItem['status']): number {
+  return db.items.filter((item) => item.project_id === projectId && item.status === status).length;
+}
+
 export function toProject(project: MockProject, user: MockUser): Project {
   return {
     ...project,
     my_role: roleIn(project.id, user.id),
-    item_counts: { open: 0, needs_adjudication: 0, resolved: 0 },
+    item_counts: {
+      open: countItems(project.id, 'open'),
+      needs_adjudication: countItems(project.id, 'needs_adjudication'),
+      resolved: countItems(project.id, 'resolved'),
+    },
   };
 }
 

@@ -26,7 +26,12 @@ function sectionsFor(manages: boolean): ProjectSection[] {
     { path: '', label: 'Overview' },
     { path: 'rubric', label: 'Rubric' },
     { path: 'members', label: 'Members' },
-    ...(manages ? [{ path: 'settings', label: 'Settings' }] : []),
+    ...(manages
+      ? [
+          { path: 'imports', label: 'Import' },
+          { path: 'settings', label: 'Settings' },
+        ]
+      : []),
   ];
 }
 

@@ -1,6 +1,7 @@
 import { authHandlers } from './auth';
 import { criteriaHandlers } from './criteria';
 import { healthHandlers } from './health';
+import { importHandlers } from './imports';
 import { memberHandlers } from './members';
 import { projectHandlers } from './projects';
 
@@ -11,4 +12,5 @@ export const handlers = [
   ...projectHandlers,
   ...memberHandlers,
   ...criteriaHandlers,
+  ...importHandlers,
 ];
