@@ -7,7 +7,7 @@ WEB     := $(COMPOSE) run --rm web
 
 .DEFAULT_GOAL := help
 .PHONY: help up down reset logs ps smoke check lint typecheck test \
-        be-lint be-format be-typecheck be-test be-migrate be-seed be-lock openapi \
+        be-lint be-format be-typecheck be-test be-migrate be-seed be-lock openapi openapi-check \
         fe-install fe-lint fe-format fe-typecheck fe-test fe-build fe-mock
 
 help: ## List the targets
@@ -35,7 +35,7 @@ smoke: ## Run the smoke test against the running stack
 
 # --- Both sides --------------------------------------------------------------------------------
 
-check: lint typecheck test ## Everything CI runs, except the build and the smoke test
+check: lint typecheck openapi-check test ## Everything CI runs, except the build and the smoke test
 
 lint: be-lint fe-lint ## Lint and format-check both sides
 
@@ -71,6 +71,12 @@ be-lock: ## Re-resolve backend/uv.lock after editing pyproject.toml, then rebuil
 
 openapi: ## Regenerate docs/openapi.json from the application
 	$(API) uv run python -m app.export_openapi > docs/openapi.json
+
+# -T: no pseudo-terminal, which would turn every "\n" of the output into "\r\n".
+openapi-check: ## Fail when docs/openapi.json is not what the application generates
+	@$(COMPOSE) run --rm -T api uv run python -m app.export_openapi | diff -u docs/openapi.json - \
+		|| { echo "docs/openapi.json is stale: run 'make openapi' and commit the result."; exit 1; }
+	@echo "docs/openapi.json is current."
 
 # --- Frontend ----------------------------------------------------------------------------------
 

@@ -46,7 +46,7 @@ One logical change per commit, with its tests in the same commit. No "wip" commi
 Everything runs in Docker (see the README), so the host needs no Node.js or Python.
 
 ```sh
-make check      # lint, type-check and test both sides
+make check      # lint, type-check, OpenAPI freshness and tests on both sides
 make fe-build   # frontend changes
 make up smoke   # the stack still starts and answers
 ```
