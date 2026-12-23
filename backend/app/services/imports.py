@@ -26,6 +26,11 @@ MAX_FILENAME_LENGTH = 255
 type Batch = tuple[ImportBatch, User]
 
 
+# The ``field`` of an error about a line as a whole (not JSON, not an object). The empty path
+# addresses the whole value, as elsewhere in the error envelope; no field name is reserved.
+WHOLE_LINE = ""
+
+
 @dataclass(frozen=True, slots=True)
 class LineError:
     line: int
@@ -61,8 +66,9 @@ class _Parsed:
         self.errors.setdefault(line, []).append(LineError(line, field_name, issue))
 
 
-def _too_large(message: str) -> ApiError:
-    return ApiError(413, "payload_too_large", message)
+def _too_large(code: str, message: str) -> ApiError:
+    """413 that names the limit that was exceeded: the remedy differs, so the code does too."""
+    return ApiError(413, code, f"{message} Split it into smaller files.")
 
 
 def _refuse_constant(name: str) -> Any:
@@ -73,7 +79,7 @@ def _refuse_constant(name: str) -> Any:
 def _numbered_lines(data: bytes) -> list[tuple[int, str]]:
     """Decode the file and return its non-blank lines with their 1-based line numbers."""
     if len(data) > MAX_FILE_BYTES:
-        raise _too_large("The file is larger than 5 MB.")
+        raise _too_large("file_too_large", "The file is larger than 5 MB.")
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -85,7 +91,7 @@ def _numbered_lines(data: bytes) -> list[tuple[int, str]]:
         (number, line) for number, line in enumerate(text.split("\n"), start=1) if line.strip()
     ]
     if len(lines) > MAX_LINES:
-        raise _too_large(f"The file has more than {MAX_LINES} lines.")
+        raise _too_large("too_many_lines", f"The file has more than {MAX_LINES} lines.")
     if not lines:
         raise ApiError.validation([ErrorDetail(field="file", issue="the file has no lines")])
     return lines
@@ -98,17 +104,17 @@ def _parse(lines: list[tuple[int, str]]) -> _Parsed:
         try:
             value = json.loads(line, parse_constant=_refuse_constant)
         except ValueError:
-            parsed.reject(number, "line", "is not valid JSON")
+            parsed.reject(number, WHOLE_LINE, "is not valid JSON")
             continue
         if not isinstance(value, dict):
-            parsed.reject(number, "line", "must be a JSON object")
+            parsed.reject(number, WHOLE_LINE, "must be a JSON object")
             continue
         try:
             row = ImportLine.model_validate(value)
         except ValidationError as exc:
             for error in exc.errors():
-                location = ".".join(str(part) for part in error["loc"]) or "line"
-                parsed.reject(number, location, error["msg"])
+                location = ".".join(str(part) for part in error["loc"])
+                parsed.reject(number, location or WHOLE_LINE, error["msg"])
             continue
         if row.external_id in first_seen:
             parsed.reject(number, "external_id", f"duplicate of line {first_seen[row.external_id]}")

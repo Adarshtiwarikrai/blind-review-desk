@@ -21,7 +21,10 @@ def _rejection(report: Report) -> JSONResponse:
         message=f"{report.rejected} of {report.total_lines} lines are invalid; "
         "nothing was imported.",
         details=[
-            ErrorDetail(field=f"lines.{error.line}.{error.field}", issue=error.issue)
+            ErrorDetail(
+                field=f"lines.{error.line}.{error.field}" if error.field else f"lines.{error.line}",
+                issue=error.issue,
+            )
             for error in report.errors
         ],
     )

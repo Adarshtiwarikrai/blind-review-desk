@@ -182,14 +182,16 @@ interface ItemDetail extends Omit<ItemSummary, 'prompt_preview'> { prompt: strin
   A duplicate `external_id` is an error on the later line, both within the file
   ("duplicate of line N") and against the project ("already exists in this project").
 - `rejected` counts bad lines. `errors` lists at most 100 entries, one per problem, so a line
-  with two problems appears twice; `field` is `line` when the whole line is unusable.
+  with two problems appears twice; `field` is the empty string when the whole line is unusable.
 - `strict` with any bad line answers **422 and stores nothing**. As the spec requires, the body
   is the report (`batch_id: null`, `accepted: 0`); it *also* carries the standard `error`
-  envelope (`validation_failed`, details as `lines.<n>.<field>`) so the generic client error
+  envelope (`validation_failed`, details as `lines.<n>.<field>`, or `lines.<n>` for a whole
+  line) so the generic client error
   path keeps working. `skip_invalid` stores the valid lines and answers 201, also when none
   were valid (the attempt is still recorded in the history).
-- Limits: file over 5 MB or more than 5000 non-blank lines is 413 `payload_too_large`; not
-  UTF-8 is 400 `invalid_encoding`; no lines at all is 422. An archived project answers 409
+- Limits: a file over 5 MB is 413 `file_too_large`, more than 5000 non-blank lines is 413
+  `too_many_lines` (a request body over 6 MB never reaches the route and is 413
+  `payload_too_large`); not UTF-8 is 400 `invalid_encoding`; no lines at all is 422. An archived project answers 409
   `project_archived`. Losing a race with another import of the same ids is 409
   `import_conflict` (nothing stored; retry).
 - FastAPI parses a multipart body before it runs dependencies, that is, before authentication.

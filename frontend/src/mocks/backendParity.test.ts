@@ -71,11 +71,11 @@ describe('mock API parity with the backend (D5)', () => {
     expect(errorCode(answer)).toBe('validation_failed');
   });
 
-  it.fails('reports an unparseable line with `field: "line"`', async () => {
+  it('reports an unparseable line with `field: ""`, the whole line', async () => {
     signInAs('olivia@kappa.test');
     const answer = await upload([line('a-1'), '{not json']);
     const { errors } = answer.body as { errors: { line: number; field: string }[] };
-    expect(errors.map((error) => [error.line, error.field])).toEqual([[2, 'line']]);
+    expect(errors.map((error) => [error.line, error.field])).toEqual([[2, '']]);
   });
 
   it.fails('skips blank lines instead of rejecting them, keeping physical numbers', async () => {
@@ -85,9 +85,9 @@ describe('mock API parity with the backend (D5)', () => {
     expect([report.total_lines, report.rejected]).toEqual([2, 1]);
   });
 
-  it.fails('answers more than 5000 lines with 413 `payload_too_large`', async () => {
+  it('answers more than 5000 lines with 413 `too_many_lines`', async () => {
     signInAs('olivia@kappa.test');
     const answer = await upload(Array.from({ length: 5001 }, (_, n) => line(`a-${n}`)));
-    expect([answer.status, errorCode(answer)]).toEqual([413, 'payload_too_large']);
+    expect([answer.status, errorCode(answer)]).toEqual([413, 'too_many_lines']);
   });
 });
