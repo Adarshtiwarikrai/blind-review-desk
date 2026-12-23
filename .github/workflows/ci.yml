@@ -52,6 +52,8 @@ jobs:
         run: uv run ruff format --check .
       - name: Type check
         run: uv run mypy app
+      - name: docs/openapi.json is current
+        run: uv run python -m app.export_openapi | diff -u ../docs/openapi.json -
       - name: Tests (coverage gate 85% on app/)
         run: uv run pytest -q --cov=app
       - name: Coverage gate 100% on app/stats/

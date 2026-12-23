@@ -42,6 +42,7 @@ Everything runs in Docker through the Makefile.
 | `make be-migrate` | `alembic upgrade head` on the development database |
 | `make be-seed` | wipe and reseed the demo data (`python -m app.seed --reset`) |
 | `make openapi` | regenerate `docs/openapi.json` |
+| `make openapi-check` | fail when `docs/openapi.json` is stale (part of `make check` and of CI) |
 | `make be-lock` | re-resolve `uv.lock` after editing `pyproject.toml`, rebuild the image |
 
 Settings (environment variables, all optional): `DATABASE_URL`, `TEST_DATABASE_URL`,
