@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     # Set to true behind HTTPS; the local stack serves plain HTTP, where a Secure cookie is dropped.
     session_cookie_secure: bool = False
     seed_on_start: bool = False
+    # Password of every demo account the seed creates. Demo data only: real accounts are created
+    # by an admin through the API with their own passwords.
+    seed_password: str = "kappa-desk-demo"
 
 
 @lru_cache

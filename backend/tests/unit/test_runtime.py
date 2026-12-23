@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import Engine, text
 
-from app import export_openapi, seed
+from app import export_openapi
 from app.config import Settings, get_settings, now
 from app.db import get_db
 
@@ -48,11 +48,6 @@ def test_migrations_have_been_applied(engine: Engine) -> None:
         version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
 
     assert version
-
-
-def test_seed_stub_exits_cleanly() -> None:
-    assert seed.main(["--if-empty"]) == 0
-    assert seed.main(["--reset"]) == 0
 
 
 def test_export_openapi_prints_the_schema(capsys: pytest.CaptureFixture[str]) -> None:
