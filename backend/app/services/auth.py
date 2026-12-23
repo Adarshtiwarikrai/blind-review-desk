@@ -12,6 +12,7 @@ from app.models import ProjectMember, User
 from app.repos import auth as auth_repo
 from app.repos import members as members_repo
 from app.repos import users as users_repo
+from app.schemas.base import NUL
 
 MAX_FAILED_LOGINS = 5
 LOCKOUT = timedelta(minutes=15)
@@ -63,7 +64,9 @@ def login(db: Session, *, email: str, password: str, now: datetime) -> NewSessio
     counted one by one and cannot slip past the limit. While the account is locked even the
     correct password is refused, and the answer does not reveal whether it was correct.
     """
-    user = users_repo.get_by_email(db, email.strip(), for_update=True)
+    # No stored email contains a NUL (PostgreSQL text cannot hold one), so such an email is
+    # simply unknown. It must not reach the query: the driver would refuse it with an error.
+    user = None if NUL in email else users_repo.get_by_email(db, email.strip(), for_update=True)
     if user is None:
         security.burn_verification(password)
         raise _invalid_credentials()

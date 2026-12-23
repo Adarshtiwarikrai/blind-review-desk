@@ -4,10 +4,11 @@ import json
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
+from pydantic import BaseModel, Field, StrictInt, StrictStr, field_validator
 from pydantic_core import PydanticCustomError
 
 from app.errors import ErrorBody
+from app.schemas.base import RequestModel
 
 ImportMode = Literal["strict", "skip_invalid"]
 
@@ -16,10 +17,8 @@ MAX_METADATA_BYTES = 2048
 _NO_NUL = r"^[^\x00]*$"
 
 
-class ImportLine(BaseModel):
+class ImportLine(RequestModel):
     """One line of the file. Strict types: a number is not silently turned into a string."""
-
-    model_config = ConfigDict(extra="forbid")
 
     external_id: Annotated[StrictStr, Field(min_length=1, max_length=120, pattern=_NO_NUL)]
     prompt: Annotated[StrictStr, Field(min_length=1, max_length=20000, pattern=_NO_NUL)]
@@ -30,14 +29,13 @@ class ImportLine(BaseModel):
 
     @field_validator("metadata")
     @classmethod
-    def _metadata_is_small_and_storable(cls, metadata: dict[str, Any]) -> dict[str, Any]:
+    def _metadata_is_small(cls, metadata: dict[str, Any]) -> dict[str, Any]:
+        # NUL characters, at any depth and in keys, are refused by RequestModel itself.
         serialised = json.dumps(metadata, separators=(",", ":"))
         if len(serialised.encode()) > MAX_METADATA_BYTES:
             raise PydanticCustomError(
                 "metadata_too_large", f"must be at most {MAX_METADATA_BYTES} bytes as JSON"
             )
-        if "\\u0000" in serialised:
-            raise PydanticCustomError("metadata_nul", "must not contain NUL characters")
         return metadata
 
 

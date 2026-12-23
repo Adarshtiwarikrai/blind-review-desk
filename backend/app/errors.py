@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy.exc import DataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = logging.getLogger("app.errors")
@@ -140,6 +141,31 @@ async def _handle_http_exception(_: Request, exc: Exception) -> JSONResponse:
     return response
 
 
+async def _handle_data_error(request: Request, exc: Exception) -> JSONResponse:
+    """Last line of defence for a NUL character in a text value.
+
+    Request validation rejects NUL in every body field and text query parameter (see
+    ``app.schemas.base``). Should a value ever slip past it, the driver refuses to send it to
+    PostgreSQL; that is the client's mistake, so it is answered as one, and logged because it
+    means a validator is missing. Any other data error is a server fault.
+    """
+    assert isinstance(exc, DataError)
+    if "NUL" not in str(exc.orig):
+        return await _handle_unexpected(request, exc)
+    logger.warning(
+        "a NUL character passed request validation request_id=%s method=%s path=%s",
+        request_id_of(request),
+        request.method,
+        request.url.path,
+    )
+    return envelope(
+        422,
+        "validation_failed",
+        "Some fields are invalid.",
+        [ErrorDetail(field="", issue="must not contain NUL characters")],
+    )
+
+
 async def _handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
     request_id = request_id_of(request)
     logger.error(
@@ -159,4 +185,5 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ApiError, _handle_api_error)
     app.add_exception_handler(RequestValidationError, _handle_validation_error)
     app.add_exception_handler(StarletteHTTPException, _handle_http_exception)
+    app.add_exception_handler(DataError, _handle_data_error)
     app.add_exception_handler(Exception, _handle_unexpected)
