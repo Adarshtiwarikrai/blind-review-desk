@@ -3,9 +3,8 @@
 The frontend was built against MSW mocks of docs/SPEC.md section 3.4 and the backend against the
 spec itself. These tests replay the exact requests `frontend/src/api/hooks/*` sends and pin the
 response shapes its types, hooks and pages read, so a change on either side that breaks the
-other fails here. Defects found by the M1 integration pass are asserted with their correct
-behaviour and marked ``xfail(strict=True)`` with their id from
-``_specs/kappa-desk-M1-test-report.md``; each flips to a failure (remove the marker) when fixed.
+other fails here. The defects the M1 integration pass found (D1, D2, D3) are fixed; the tests
+that pinned their correct behaviour stay as regression tests.
 """
 
 import base64
