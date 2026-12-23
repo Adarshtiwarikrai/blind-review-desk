@@ -5,6 +5,7 @@ import { NotFoundPage } from './components/NotFoundPage';
 import { AccountMenu } from './features/auth/AccountMenu';
 import { LoginPage } from './features/auth/LoginPage';
 import { RequireAuth } from './features/auth/RequireAuth';
+import { MembersPage } from './features/members/MembersPage';
 import { ProjectLayout } from './features/projects/ProjectLayout';
 import { ProjectOverviewPage } from './features/projects/ProjectOverviewPage';
 import { ProjectSettingsPage } from './features/projects/ProjectSettingsPage';
@@ -27,6 +28,7 @@ export const routes: RouteObject[] = [
             element: <ProjectLayout />,
             children: [
               { index: true, element: <ProjectOverviewPage /> },
+              { path: 'members', element: <MembersPage /> },
               { path: 'settings', element: <ProjectSettingsPage /> },
             ],
           },
