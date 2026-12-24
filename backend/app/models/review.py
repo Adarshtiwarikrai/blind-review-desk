@@ -66,6 +66,14 @@ class Assignment(Base):
         # Every assignment of a reviewer on an item, in the order they were made: "did they
         # release this item before?" and "what did they leave behind?" (claim) read it.
         Index("ix_assign_item_reviewer", "item_id", "reviewer_id", "id"),
+        # The items a reviewer skipped in a project: few rows, read by the queue summary.
+        Index(
+            "ix_assign_released",
+            "reviewer_id",
+            "project_id",
+            "item_id",
+            postgresql_where=text("status = 'released'"),
+        ),
     )
 
     id: Mapped[BigIntPk]
