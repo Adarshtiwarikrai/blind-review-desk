@@ -104,6 +104,16 @@ def claim(
     for attempt in range(1, _CLAIM_ATTEMPTS + 1):
         try:
             assignment_id = _claim_once(db, project=project, reviewer_id=reviewer_id, now=now)
+            # The answer is read before the commit, so the whole request is one transaction
+            # that ends in COMMIT. Reading it afterwards would open a second transaction that
+            # ends in ROLLBACK, and the driver forgets its prepared statements on every
+            # ROLLBACK: each later statement on the connection would be parsed and planned
+            # again (measured with scripts/bench.py, see docs/backend.md).
+            view = (
+                None
+                if assignment_id is None
+                else _view(db, _owned(db, assignment_id=assignment_id, reviewer_id=reviewer_id))
+            )
             db.commit()
             break
         except IntegrityError as exc:
@@ -113,10 +123,7 @@ def claim(
                 raise ApiError.conflict(
                     "claim_conflict", "Another request claimed at the same time. Try again."
                 ) from exc
-
-    if assignment_id is None:
-        return None
-    return _view(db, _owned(db, assignment_id=assignment_id, reviewer_id=reviewer_id))
+    return view
 
 
 def get_assignment(db: Session, *, assignment_id: int, reviewer_id: int) -> AssignmentView:
@@ -186,8 +193,9 @@ def heartbeat(
     """Move the lease to now + the project's lease length. Nothing else changes."""
     owned = _open(db, assignment_id=assignment_id, reviewer_id=reviewer_id, now=now)
     owned.assignment.lease_expires_at = now + timedelta(minutes=owned.project.lease_minutes)
+    view = _view(db, owned)
     db.commit()
-    return _view(db, owned)
+    return view
 
 
 def release(db: Session, *, assignment_id: int, reviewer_id: int, now: datetime) -> None:

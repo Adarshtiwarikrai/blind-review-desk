@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine, delete, func, select, text
+from sqlalchemy import Engine, create_engine, delete, event, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings, now
@@ -57,6 +57,7 @@ class Live:
     """A committed world and an application that serves it from a connection pool."""
 
     app: FastAPI
+    engine: Engine
     sessions: sessionmaker[Session]
     created_projects: list[int] = field(default_factory=list)
     created_users: list[int] = field(default_factory=list)
@@ -197,7 +198,7 @@ def live(engine: Engine) -> Iterator[Live]:
     app = create_app()
     app.dependency_overrides[get_db] = session_per_request
     app.dependency_overrides[now] = _clock
-    world = Live(app=app, sessions=sessions)
+    world = Live(app=app, engine=pool, sessions=sessions)
     # Build the middleware stack once, before threads race to do it.
     assert world.client("no-session").get(f"{API}/healthz").status_code == 200
     try:
@@ -494,3 +495,37 @@ def test_a_lease_holder_racing_the_reclaim_of_their_lease_never_leaves_two_owner
         assert item.slots_taken == 1
         assert item.submitted_count == (1 if claims[0][1] == "submitted" else 0)
         assert scores == (3 if claims[0][1] == "submitted" else 0)
+
+
+def test_claim_heartbeat_and_submit_are_each_one_transaction_that_commits(live: Live) -> None:
+    """Not a race, but it needs real transactions to be seen. A request that reads its answer
+    after committing opens a second transaction, which ends in ROLLBACK when the session
+    closes, and psycopg drops the connection's prepared statements on every ROLLBACK. That
+    cost about a third of the claim latency in scripts/bench.py."""
+    with live.sessions() as db:
+        user, token = live.user(db)
+        project = live.project(db, reviewers=[user], items=1, reviews_per_item=1)
+    client = live.client(token)
+    ended: list[str] = []
+
+    def committed(_connection: object) -> None:
+        ended.append("commit")
+
+    def rolled_back(_connection: object) -> None:
+        ended.append("rollback")
+
+    event.listen(live.engine, "commit", committed)
+    event.listen(live.engine, "rollback", rolled_back)
+    try:
+        assignment = client.post(claim_url(project)).json()
+        assert ended == ["commit"]
+
+        beat = client.post(assignment_url(assignment["id"], "heartbeat"))
+        assert (beat.status_code, ended) == (200, ["commit"] * 2)
+
+        body = {"scores": scores_for(assignment)}
+        submitted = client.post(assignment_url(assignment["id"], "submit"), json=body)
+        assert (submitted.status_code, ended) == (200, ["commit"] * 3)
+    finally:
+        event.remove(live.engine, "commit", committed)
+        event.remove(live.engine, "rollback", rolled_back)
