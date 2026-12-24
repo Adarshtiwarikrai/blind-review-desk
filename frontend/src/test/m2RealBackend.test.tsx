@@ -13,7 +13,7 @@ import { act, screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 
-import { signInAs } from '../mocks/fixtures/db';
+import { db, signInAs } from '../mocks/fixtures/db';
 import { ACTIVE_PROJECT_ID } from '../mocks/fixtures/projects';
 import { server } from '../mocks/server';
 import { AUTOSAVE_DEBOUNCE_MS } from '../features/review/draftSaver';
@@ -133,30 +133,124 @@ describe('answers worded by the real backend', () => {
 });
 
 describe('M2 defects', () => {
-  it.fails(
-    'M2-D1: a draft that was saved before the lease ran out is still there when the item is opened again',
-    async () => {
-      const first = await openWorkspace();
-      await first.user.keyboard('4r');
-      await first.user.keyboard('Names the wrong minister.{Escape}');
-      await advance(AUTOSAVE_DEBOUNCE_MS);
-      await idle(requests);
-      expect(saveStatus()).toHaveTextContent('Saved');
+  it('M2-D1: a draft that was saved before the lease ran out is still there when the item is opened again', async () => {
+    const first = await openWorkspace();
+    await first.user.keyboard('4r');
+    await first.user.keyboard('Names the wrong minister.{Escape}');
+    await advance(AUTOSAVE_DEBOUNCE_MS);
+    await idle(requests);
+    expect(saveStatus()).toHaveTextContent('Saved');
 
-      // The reviewer closes the tab and comes back after the lease (30 minutes) has run out.
-      first.unmount();
-      await idle(requests);
-      await advance(31 * MINUTE);
+    // The reviewer closes the tab and comes back after the lease (30 minutes) has run out.
+    first.unmount();
+    await idle(requests);
+    await advance(31 * MINUTE);
 
-      await openWorkspace();
+    await openWorkspace();
 
-      // The queue hands the same item back, under a new assignment...
-      expect(screen.getByRole('heading', { level: 2, name: 'Item sum-0007' })).toBeInTheDocument();
-      // ...and what they had scored, and the API had confirmed as saved, must not be gone.
-      expect(radio('Accuracy', '4')).toBeChecked();
-      expect(rationale('Accuracy')).toHaveValue('Names the wrong minister.');
-    },
-  );
+    // The queue hands the same item back, under a new assignment...
+    expect(screen.getByRole('heading', { level: 2, name: 'Item sum-0007' })).toBeInTheDocument();
+    // ...and what they had scored, and the API had confirmed as saved, must not be gone.
+    expect(radio('Accuracy', '4')).toBeChecked();
+    expect(rationale('Accuracy')).toHaveValue('Names the wrong minister.');
+    // It came back from the API (the new assignment starts from the saved draft), and the
+    // page says so instead of showing unexplained entries.
+    expect(
+      screen.getByText(/you ran out of time on this item earlier. the draft you had saved/i),
+    ).toBeVisible();
+    expect(draftSaves()).toHaveLength(1);
+  });
+
+  it('M2-D1: the draft comes back in another browser too, where no local copy exists', async () => {
+    const first = await openWorkspace();
+    await first.user.keyboard('4r');
+    await first.user.keyboard('Names the wrong minister.{Escape}');
+    await advance(AUTOSAVE_DEBOUNCE_MS);
+    await idle(requests);
+    first.unmount();
+    await idle(requests);
+    await advance(31 * MINUTE);
+    window.localStorage.clear();
+
+    await openWorkspace();
+
+    expect(radio('Accuracy', '4')).toBeChecked();
+    expect(rationale('Accuracy')).toHaveValue('Names the wrong minister.');
+    expect(screen.getByText(/the draft you had saved then was restored/i)).toBeVisible();
+  });
+
+  it('M2-D1: the copy in this browser brings the draft back when the API has none of it', async () => {
+    const first = await openWorkspace();
+    await first.user.keyboard('4r');
+    await first.user.keyboard('Names the wrong minister.{Escape}');
+    await advance(AUTOSAVE_DEBOUNCE_MS);
+    await idle(requests);
+    expect(saveStatus()).toHaveTextContent('Saved');
+    // Saved, and still kept here: the copy goes only when the review is over.
+    expect(window.localStorage.getItem('kd.review-draft.4.7')).toContain('"saved":true');
+    first.unmount();
+    await idle(requests);
+
+    // Whatever happened on the other side, the API answers with an empty draft.
+    for (const assignment of db.assignments) {
+      if (assignment.item_id === 7) assignment.draft = { scores: {}, comment: '' };
+    }
+
+    await openWorkspace();
+
+    expect(radio('Accuracy', '4')).toBeChecked();
+    expect(rationale('Accuracy')).toHaveValue('Names the wrong minister.');
+    expect(screen.getByText(/kept in this browser.*were restored/i)).toBeVisible();
+    // Nothing to go back to on the server, so no such offer.
+    expect(
+      screen.queryByRole('button', { name: 'Use the saved draft instead' }),
+    ).not.toBeInTheDocument();
+    await advance(AUTOSAVE_DEBOUNCE_MS);
+    await idle(requests);
+    expect(saveStatus()).toHaveTextContent('Saved');
+  });
+
+  it('M2-D1: a draft changed in another browser since wins over the older copy kept here', async () => {
+    const first = await openWorkspace();
+    await first.user.keyboard('4');
+    await advance(AUTOSAVE_DEBOUNCE_MS);
+    await idle(requests);
+    first.unmount();
+    await idle(requests);
+
+    // The same reviewer went on in another browser: the API holds a newer draft.
+    const held = db.assignments.find((assignment) => assignment.item_id === 7);
+    if (!held) throw new Error('Expected the claimed assignment');
+    held.draft = { scores: { '1': { value: 2, rationale: 'Second thoughts.' } }, comment: '' };
+
+    await openWorkspace();
+
+    expect(radio('Accuracy', '2')).toBeChecked();
+    expect(rationale('Accuracy')).toHaveValue('Second thoughts.');
+    expect(screen.queryByText(/kept in this browser/i)).not.toBeInTheDocument();
+  });
+
+  it('M2-D1: unsaved entries restored from this browser can be dropped for the saved draft', async () => {
+    const first = await openWorkspace();
+    await first.user.keyboard('4');
+    await advance(AUTOSAVE_DEBOUNCE_MS);
+    await idle(requests);
+    // Typed, and the tab closed before the debounce ran; the save on leaving fails too.
+    server.use(http.put('*/api/v1/assignments/:aid/draft', () => HttpResponse.error()));
+    await first.user.keyboard('5');
+    first.unmount();
+    await idle(requests);
+    server.resetHandlers();
+
+    const { user } = await openWorkspace();
+    expect(radio('Accuracy', '5 Excellent')).toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: 'Use the saved draft instead' }));
+
+    expect(radio('Accuracy', '4')).toBeChecked();
+    expect(radio('Accuracy', '4')).toHaveFocus();
+    expect(screen.queryByText(/kept in this browser/i)).not.toBeInTheDocument();
+  });
 
   it.fails(
     'M2-D3: a browser clock ahead of the API by more than the lease does not hammer the heartbeat',

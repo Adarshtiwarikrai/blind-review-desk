@@ -64,7 +64,7 @@ class Assignment(Base):
             postgresql_where=text("status = 'submitted'"),
         ),
         # Every assignment of a reviewer on an item, in the order they were made: "did they
-        # release this item before?" (claim) reads it.
+        # release this item before?" and "what did they leave behind?" (claim) read it.
         Index("ix_assign_item_reviewer", "item_id", "reviewer_id", "id"),
     )
 
@@ -86,6 +86,9 @@ class Assignment(Base):
     duration_seconds: Mapped[int | None] = mapped_column(Integer)
     # The reviewer had released ("skipped") this item before they were handed it again.
     skipped_before: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # The draft was carried over from the reviewer's previous assignment of this item, which
+    # had ended without their doing (the lease ran out).
+    draft_recovered: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
 
 class Score(Base):

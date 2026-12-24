@@ -64,6 +64,10 @@
           "draft": {
             "$ref": "#/components/schemas/DraftOut"
           },
+          "draft_recovered": {
+            "title": "Draft Recovered",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -117,7 +121,8 @@
           "item",
           "criteria",
           "draft",
-          "skipped_before"
+          "skipped_before",
+          "draft_recovered"
         ],
         "title": "AssignmentOut",
         "type": "object"

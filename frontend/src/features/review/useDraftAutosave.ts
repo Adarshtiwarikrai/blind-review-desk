@@ -2,9 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { ApiError } from '../../api/errors';
 import { useSaveDraft } from '../../api/hooks/assignments';
-import { toDraftInput, type ReviewDraft } from './draft';
+import { isEmptyDraft, toDraftInput, type ReviewDraft } from './draft';
 import { clearBackup, writeBackup } from './draftBackup';
 import { DraftSaver, type SaveState } from './draftSaver';
+
+/** Nothing entered is nothing to keep: an untouched item leaves no copy behind. */
+function keep(key: string, draft: ReviewDraft, saved: boolean): void {
+  if (isEmptyDraft(draft)) clearBackup(key);
+  else writeBackup(key, draft, saved);
+}
 
 interface AutosaveOptions {
   assignmentId: number;
@@ -12,7 +18,7 @@ interface AutosaveOptions {
   draft: ReviewDraft;
   /** What the API holds for this assignment. */
   saved: ReviewDraft;
-  /** Where the unsaved copy is kept in this browser (see `draftBackup.ts`). */
+  /** Where the copy of the draft is kept in this browser (see `draftBackup.ts`). */
   backupKey: string;
   /** The API will not take the draft: 409 (lease ended, review closed) or 422. */
   onRefused: (error: ApiError) => void;
@@ -27,8 +33,9 @@ interface Autosave {
 
 /**
  * Autosave of the review draft (see `DraftSaver` for the timing). Nothing typed depends on a
- * request getting through: until the API has an edit, a copy is kept in this browser; leaving
- * the workspace sends what is unsaved at once; and closing the tab meanwhile asks first.
+ * request getting through: a copy of the draft is kept in this browser until the review is
+ * over, and it records whether the API has confirmed it; leaving the workspace sends what is
+ * unsaved at once; and closing the tab meanwhile asks first.
  */
 export function useDraftAutosave({
   assignmentId,
@@ -39,8 +46,8 @@ export function useDraftAutosave({
 }: AutosaveOptions): Autosave {
   const { mutateAsync } = useSaveDraft();
   const [state, setState] = useState<SaveState>('saved');
-  const callbacks = useRef({ mutateAsync, onRefused, backupKey });
-  callbacks.current = { mutateAsync, onRefused, backupKey };
+  const callbacks = useRef({ mutateAsync, onRefused, backupKey, draft });
+  callbacks.current = { mutateAsync, onRefused, backupKey, draft };
 
   const [saver] = useState(
     () =>
@@ -49,7 +56,8 @@ export function useDraftAutosave({
         saved: toDraftInput(saved),
         save: (id, input) => callbacks.current.mutateAsync({ assignmentId: id, draft: input }),
         onState: setState,
-        onSaved: () => clearBackup(callbacks.current.backupKey),
+        // The copy stays, now marked as something the API has too.
+        onSaved: () => keep(callbacks.current.backupKey, callbacks.current.draft, true),
         onRefused: (error) => callbacks.current.onRefused(error),
       }),
   );
@@ -74,7 +82,7 @@ export function useDraftAutosave({
 
   useEffect(() => {
     saver.update(toDraftInput(draft));
-    if (saver.dirty) writeBackup(backupKey, draft);
+    keep(backupKey, draft, !saver.dirty);
   }, [saver, draft, backupKey]);
 
   const unsaved = state !== 'saved';
