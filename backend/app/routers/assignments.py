@@ -90,3 +90,13 @@ def heartbeat(aid: PathId, user: SignedIn, db: DbSession, clock: Clock) -> Assig
     return _to_out(
         assignments_service.heartbeat(db, assignment_id=aid, reviewer_id=user.id, now=clock)
     )
+
+
+@router.post(
+    "/{aid}/release",
+    status_code=204,
+    summary="Give the item back to the queue",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
+def release(aid: PathId, user: SignedIn, db: DbSession, clock: Clock) -> None:
+    assignments_service.release(db, assignment_id=aid, reviewer_id=user.id, now=clock)

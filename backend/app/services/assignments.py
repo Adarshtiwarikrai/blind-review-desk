@@ -180,3 +180,15 @@ def heartbeat(
     owned.assignment.lease_expires_at = now + timedelta(minutes=owned.project.lease_minutes)
     db.commit()
     return _view(db, owned)
+
+
+def release(db: Session, *, assignment_id: int, reviewer_id: int, now: datetime) -> None:
+    """Give the item back: the assignment is closed and its slot returns to the pool.
+
+    The assignment row is locked before the item row, the order every other writer uses.
+    """
+    owned = _open(db, assignment_id=assignment_id, reviewer_id=reviewer_id, now=now)
+    owned.assignment.status = "released"
+    db.flush()
+    assignments_repo.free_slot(db, item_id=owned.item.id)
+    db.commit()

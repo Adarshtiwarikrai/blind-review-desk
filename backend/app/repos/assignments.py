@@ -82,6 +82,11 @@ def reclaim_expired(db: Session, *, project_id: int, now: datetime) -> None:
         db.execute(_FREE_SLOTS, {"item_id": item_id, "freed": count})
 
 
+def free_slot(db: Session, *, item_id: int) -> None:
+    """Give one slot of the item back to the pool."""
+    db.execute(_FREE_SLOTS, {"item_id": item_id, "freed": 1})
+
+
 def active_id(db: Session, *, project_id: int, reviewer_id: int) -> int | None:
     """The reviewer's claimed assignment in the project (uq_assign_one_active allows one)."""
     found: int | None = db.execute(

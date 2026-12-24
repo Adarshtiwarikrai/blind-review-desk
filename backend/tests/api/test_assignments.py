@@ -788,6 +788,7 @@ class TestReadAssignment:
 CHANGES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("put", "draft", {"scores": {}, "comment": ""}),
     ("post", "heartbeat", None),
+    ("post", "release", None),
 ]
 CHANGE_IDS = [action for _, action, _ in CHANGES]
 
@@ -1279,3 +1280,100 @@ class TestHeartbeat:
         client.post(assignment_url(mine["id"], "heartbeat"))
 
         assert assignment_row(db, mine["id"]).lease_expires_at == clock() + timedelta(minutes=90)
+
+
+@pytest.mark.usefixtures("rubric")
+class TestRelease:
+    def test_closes_the_assignment_and_frees_the_slot(
+        self, as_user: ClientFactory, rita: User, owner: User, project: Project, db: Session
+    ) -> None:
+        (item,) = add_items(db, project, owner, 1)
+        client = as_user(rita)
+        mine = claimed(client, project)
+
+        response = client.post(assignment_url(mine["id"], "release"))
+
+        assert response.status_code == 204
+        assert response.content == b""
+        assert assignment_row(db, mine["id"]).status == "released"
+        assert item_row(db, item.id).slots_taken == 0
+        assert client.get(assignment_url(mine["id"])).json()["status"] == "released"
+
+    def test_the_item_goes_to_the_next_reviewer(
+        self,
+        as_user: ClientFactory,
+        make_project: ProjectFactory,
+        rita: User,
+        ravi: User,
+        owner: User,
+        db: Session,
+    ) -> None:
+        project = make_project(owner, status="active", reviewers=(rita, ravi), reviews_per_item=1)
+        add_criterion(db, project)
+        (item,) = add_items(db, project, owner, 1)
+        client = as_user(rita)
+        mine = claimed(client, project)
+        assert claim(as_user(ravi), project).status_code == 204
+
+        client.post(assignment_url(mine["id"], "release"))
+
+        assert claimed(as_user(ravi), project)["item"]["id"] == item.id
+        assert statuses(db, project) == ["released", "claimed"]
+
+    def test_releasing_keeps_the_draft_on_the_closed_assignment(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        owner: User,
+        project: Project,
+        rubric: list[Criterion],
+        db: Session,
+    ) -> None:
+        add_items(db, project, owner, 1)
+        client = as_user(rita)
+        mine = claimed(client, project)
+        draft = {"scores": {str(rubric[0].id): {"value": 2, "rationale": ""}}, "comment": "skip"}
+        client.put(assignment_url(mine["id"], "draft"), json=draft)
+
+        client.post(assignment_url(mine["id"], "release"))
+
+        assert client.get(assignment_url(mine["id"])).json()["draft"] == draft
+
+    def test_a_released_item_is_claimable_again_by_the_same_reviewer(
+        self, as_user: ClientFactory, rita: User, owner: User, project: Project, db: Session
+    ) -> None:
+        # Section 3.5.1 only keeps a reviewer away from items they hold or have submitted, so
+        # a release puts the item back in front of them. A new assignment with an empty draft.
+        (item,) = add_items(db, project, owner, 1)
+        client = as_user(rita)
+        first = claimed(client, project)
+        client.post(assignment_url(first["id"], "release"))
+
+        second = claimed(client, project)
+
+        assert second["id"] != first["id"]
+        assert second["item"]["id"] == item.id
+        assert second["draft"] == {"scores": {}, "comment": ""}
+        assert statuses(db, project) == ["released", "claimed"]
+        assert item_row(db, item.id).slots_taken == 1
+
+    def test_releasing_twice_is_409_and_frees_one_slot_only(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        ravi: User,
+        owner: User,
+        project: Project,
+        db: Session,
+    ) -> None:
+        (item,) = add_items(db, project, owner, 1)
+        client = as_user(rita)
+        mine = claimed(client, project)
+        claimed(as_user(ravi), project)
+
+        first = client.post(assignment_url(mine["id"], "release"))
+        second = client.post(assignment_url(mine["id"], "release"))
+
+        assert first.status_code == 204
+        assert (second.status_code, error_code(second)) == (409, "assignment_closed")
+        assert item_row(db, item.id).slots_taken == 1
