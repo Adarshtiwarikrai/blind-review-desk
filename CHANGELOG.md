@@ -7,6 +7,73 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
+Milestone 2: the review loop. Reviewers can claim, score and submit items. Agreement
+statistics, adjudication and export (Milestone 3) are not part of this release.
+
+### Added
+
+- Review queue: a reviewer claims the next item of an active project under a lease. Two
+  reviewers never get the same slot, nobody is handed an item they already reviewed, and a
+  lease that runs out returns the item to the queue. The claim is one SQL statement using
+  `FOR UPDATE SKIP LOCKED` on a partial index.
+- Review workspace: prompt and response beside the rubric, scoring by keyboard (number keys,
+  `j`/`k` or arrows between criteria, `r` for the rationale, Ctrl+Enter to submit, `s` to
+  skip, `?` for the list), a lease countdown with a warning at two minutes, and heartbeats while the
+  tab is visible.
+- Draft autosave with a visible status, retries while offline, and a copy kept in the browser
+  until the review is submitted or skipped.
+- Submit with validation against the rubric; when an item has all its reviews the API computes
+  the disagreement between them and either resolves the item with consensus scores or marks it
+  for adjudication.
+- Reviewer home: how many items are available, how many of them were skipped before, the item
+  in progress, and the history of submitted reviews with a read-only view of each.
+- Blind projects: the model label is left out of everything a reviewer receives.
+- User administration screen for administrators: list, create, and edit accounts (name, role,
+  active or not, a new password).
+- Owners can edit the wording of a criterion after the rubric is published (name, description,
+  scale labels); what is scored cannot change.
+- Status filter on the project list.
+- Seed data for the review loop: the active demo project needs three reviews per item, and
+  its 600 items are in an order that does not reveal the model.
+- `backend/scripts/bench.py`: claim latency under contention, the query plan of the claim, and
+  the database's share of the time.
+
+### Changed
+
+- An archived project is read-only: its settings, its criteria and the reviews in progress
+  answer 409 `project_archived`, and archiving ends the claims that are open. Members can
+  still be changed.
+- Skipping an item moves it behind every other item for the reviewer who skipped it, instead
+  of handing it straight back.
+- Removing a reviewer from a project, or giving them another role, ends their claim at once.
+- The API contract for the review endpoints is in docs/SPEC.md section 3.4.2. Assignments
+  carry `lease_seconds_remaining`, `skipped_before` and `draft_recovered`; the queue summary
+  carries `skipped_by_me`.
+- The claim latency target in the specification is restated as what was measured: see
+  "Benchmark" in docs/backend.md.
+
+### Fixed
+
+Defects found by the Milestone 2 integration pass, before this release:
+
+- A draft that had been saved was gone when the lease ran out and the item was claimed again.
+  The new claim now starts from it, and the browser keeps its own copy as well.
+- A browser clock that was ahead by more than the lease made the workspace send heartbeats
+  without pause. Lease time now comes from the API in seconds.
+- A reviewer who had been removed from the project saw "Offline, will retry" for ever. The
+  workspace now says why the review cannot be saved and stops trying.
+- The rationale limit was applied before trimming, and comments were stored untrimmed.
+- The queue summary examined every available item to count the skipped ones.
+- The mock API differed from the real one in the review endpoints.
+
+From Milestone 1:
+
+- The login page sent the next person to the page the previous one had been on.
+- The project and rubric forms accepted values the API refuses (more than two decimals, a
+  scale outside the allowed range, a 51st criterion).
+
 ## [0.1.0] - 2026-12-24
 
 Milestone 1: accounts, projects, rubrics and imports. The review loop (Milestone 2) and the

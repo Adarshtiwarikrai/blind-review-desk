@@ -127,7 +127,7 @@ class BodySizeLimitMiddleware:
 def create_app() -> FastAPI:
     app = FastAPI(
         title="kappa-desk API",
-        version="0.1.0",
+        version="0.2.0",
         openapi_url=f"{API_PREFIX}/openapi.json",
         # The bundled Swagger UI and ReDoc pages load assets from a CDN; the spec forbids that.
         docs_url=None,

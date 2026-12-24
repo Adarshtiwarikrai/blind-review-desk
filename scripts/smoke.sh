@@ -150,7 +150,7 @@ for reviewer in $SMOKE_REVIEWERS; do
   expect_status 200 "login as $reviewer"
 
   call GET "/projects/$project_id/queue/summary" \
-    | grep -q '"available_to_me":2,"submitted_by_me":0,"active_assignment_id":null' \
+    | grep -q '"available_to_me":2,"skipped_by_me":0,"submitted_by_me":0,"active_assignment_id":null' \
     || fail "queue summary of $reviewer before claiming: $(cat "$work/body")"
 
   claimed="$(call POST "/projects/$project_id/assignments/claim")"
@@ -197,7 +197,7 @@ for reviewer in $SMOKE_REVIEWERS; do
     | grep -q "{\"id\":$assignment_id,\"item\":{\"id\":[0-9]*,\"external_id\":\"smoke-2\"}" \
     || fail "the review is not in the history of $reviewer: $(cat "$work/body")"
   call GET "/projects/$project_id/queue/summary" \
-    | grep -q '"available_to_me":1,"submitted_by_me":1,"active_assignment_id":null' \
+    | grep -q '"available_to_me":1,"skipped_by_me":0,"submitted_by_me":1,"active_assignment_id":null' \
     || fail "queue summary of $reviewer after submitting: $(cat "$work/body")"
   pass "claim -> draft -> heartbeat -> submit as $reviewer"
 done
@@ -208,7 +208,12 @@ skipped="$(call POST "/projects/$project_id/assignments/claim" \
 [ -n "$skipped" ] || fail "no second item was handed out: $(cat "$work/body")"
 call POST "/assignments/$skipped/release" >/dev/null
 expect_status 204 "release"
-pass "release gives the item back"
+call GET "/projects/$project_id/queue/summary" \
+  | grep -q '"available_to_me":1,"skipped_by_me":1,' \
+  || fail "queue summary after skipping the only item left: $(cat "$work/body")"
+call POST "/projects/$project_id/assignments/claim" | grep -q '"skipped_before":true' \
+  || fail "the skipped item did not come back marked as skipped: $(cat "$work/body")"
+pass "release gives the item back, and it returns last, marked as skipped"
 
 jar="$owner_jar"
 call GET "/projects/$project_id" \
