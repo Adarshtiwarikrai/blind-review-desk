@@ -394,7 +394,7 @@ describe('rubric builder', () => {
 });
 
 describe('rubric, read-only', () => {
-  it('shows the frozen rubric of a published project without any controls', async () => {
+  it('shows the frozen rubric of a published project, with nothing to type into', async () => {
     signInAs(OWNER);
     const { container } = renderApp(`/projects/${ACTIVE_PROJECT_ID}/rubric`);
 

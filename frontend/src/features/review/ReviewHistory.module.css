@@ -1,0 +1,12 @@
+.history {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.heading {
+  font-size: var(--text-lg);
+}
+
+.none {
+  color: var(--color-text-muted);
+}

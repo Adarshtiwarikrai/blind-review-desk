@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Alert } from '../../components/Alert';
 import { PageHeading } from '../../components/PageHeading';
 import { useCurrentUser } from '../auth/CurrentUser';
+import { canReview } from '../review/access';
 import { canManage } from './access';
 import { useProjectContext } from './ProjectLayout';
 import styles from './ProjectOverviewPage.module.css';
@@ -31,6 +32,12 @@ export function ProjectOverviewPage() {
             'An owner has to publish it first.'
           )}
         </Alert>
+      )}
+
+      {project.status === 'active' && canReview(project) && (
+        <p>
+          <Link to="review">Go to your review queue</Link>
+        </p>
       )}
 
       <dl className={styles.stats} aria-label="Items by status">

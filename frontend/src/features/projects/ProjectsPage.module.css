@@ -53,3 +53,7 @@
   font-size: var(--text-sm);
   color: var(--color-text-muted);
 }
+
+.filter {
+  max-width: 14rem;
+}

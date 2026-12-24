@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { useProjects } from '../../api/hooks/projects';
 import type { Project } from '../../api/types';
@@ -7,6 +7,8 @@ import { Badge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
+import { Field } from '../../components/Field';
+import { Select } from '../../components/inputs';
 import { LoadingState } from '../../components/LoadingState';
 import { PageHeading } from '../../components/PageHeading';
 import { Pagination } from '../../components/Pagination';
@@ -16,9 +18,18 @@ import { CreateProjectDialog } from './CreateProjectDialog';
 import { ROLE_LABEL, STATUS_LABEL, STATUS_TONE, totalItems } from './labels';
 import styles from './ProjectsPage.module.css';
 
+const STATUSES: Project['status'][] = ['draft', 'active', 'archived'];
+
+function statusIn(value: string | null): Project['status'] | null {
+  return STATUSES.find((status) => status === value) ?? null;
+}
+
 export function ProjectsPage() {
   usePageTitle('Projects');
-  const projects = useProjects();
+  // The filter lives in the address, so it survives a reload and can be bookmarked or shared.
+  const [params, setParams] = useSearchParams();
+  const status = statusIn(params.get('status'));
+  const projects = useProjects(status);
   const navigate = useNavigate();
   const showToast = useToast();
   const [creating, setCreating] = useState(false);
@@ -43,8 +54,28 @@ export function ProjectsPage() {
       >
         Projects
       </PageHeading>
+      <Field className={styles.filter} label="Status">
+        {(control) => (
+          <Select
+            {...control}
+            value={status ?? ''}
+            onChange={(event) => {
+              const next = statusIn(event.target.value);
+              setParams(next ? { status: next } : {}, { replace: true });
+            }}
+          >
+            <option value="">All statuses</option>
+            {STATUSES.map((option) => (
+              <option key={option} value={option}>
+                {STATUS_LABEL[option]}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
       <ProjectList
         projects={projects}
+        status={status}
         emptyAction={<Button onClick={() => setCreating(true)}>Create your first project</Button>}
       />
       <CreateProjectDialog
@@ -58,10 +89,12 @@ export function ProjectsPage() {
 
 interface ProjectListProps {
   projects: ReturnType<typeof useProjects>;
+  /** The status the list is filtered by, if any. */
+  status: Project['status'] | null;
   emptyAction: ReactNode;
 }
 
-function ProjectList({ projects, emptyAction }: ProjectListProps) {
+function ProjectList({ projects, status, emptyAction }: ProjectListProps) {
   const { data } = projects;
   if (data === undefined) {
     if (projects.isPending) return <LoadingState label="Loading projects…" />;
@@ -76,6 +109,14 @@ function ProjectList({ projects, emptyAction }: ProjectListProps) {
   }
 
   const items = data.pages.flatMap((page) => page.items);
+  if (items.length === 0 && status !== null) {
+    return (
+      <EmptyState
+        title={`No ${STATUS_LABEL[status].toLowerCase()} projects`}
+        description="None of your projects has this status. Choose another status to see the rest."
+      />
+    );
+  }
   if (items.length === 0) {
     return (
       <EmptyState
@@ -97,7 +138,14 @@ function ProjectList({ projects, emptyAction }: ProjectListProps) {
       </ul>
       <Pagination
         count={items.length}
-        noun={['project', 'projects']}
+        noun={
+          status === null
+            ? ['project', 'projects']
+            : [
+                `${STATUS_LABEL[status].toLowerCase()} project`,
+                `${STATUS_LABEL[status].toLowerCase()} projects`,
+              ]
+        }
         hasMore={projects.hasNextPage}
         loadingMore={projects.isFetchingNextPage}
         loadMoreError={projects.isFetchNextPageError ? projects.error : undefined}

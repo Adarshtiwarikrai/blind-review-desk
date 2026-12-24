@@ -1,0 +1,16 @@
+.page {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: end;
+}
+
+.searchField {
+  flex: 1 1 16rem;
+  max-width: 28rem;
+}

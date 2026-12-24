@@ -1,0 +1,29 @@
+.form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.lead {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.choice {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.error {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  font-size: var(--text-sm);
+  color: var(--color-danger);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: flex-end;
+}

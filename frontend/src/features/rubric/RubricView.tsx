@@ -1,5 +1,6 @@
 import type { Criterion } from '../../api/types';
 import { Badge } from '../../components/Badge';
+import { Button } from '../../components/Button';
 import { EmptyState } from '../../components/EmptyState';
 import styles from './RubricView.module.css';
 
@@ -10,8 +11,17 @@ function scaleSummary(criterion: Criterion): string {
     : `Nominal, ${points} categories`;
 }
 
-/** The rubric as reviewers will see it described; nothing here can be edited. */
-export function RubricView({ criteria }: { criteria: Criterion[] }) {
+interface RubricViewProps {
+  criteria: Criterion[];
+  /** Given for someone who may correct the wording of a criterion: each gets a button for it. */
+  onEditWording?: (criterion: Criterion) => void;
+}
+
+/**
+ * The rubric as reviewers will see it described. Nothing here can be edited, except that an
+ * owner is offered a dialog for the wording (title and description) of each criterion.
+ */
+export function RubricView({ criteria, onEditWording }: RubricViewProps) {
   if (criteria.length === 0) {
     return (
       <EmptyState
@@ -30,6 +40,17 @@ export function RubricView({ criteria }: { criteria: Criterion[] }) {
               <span className={styles.number}>{index + 1}.</span> {criterion.title}
             </h3>
             {criterion.rationale_required && <Badge tone="info">Rationale required</Badge>}
+            {onEditWording && (
+              <Button
+                size="sm"
+                className={styles.edit}
+                aria-label={`Edit wording of ${criterion.title}`}
+                data-edit-wording={criterion.id}
+                onClick={() => onEditWording(criterion)}
+              >
+                Edit wording
+              </Button>
+            )}
           </div>
           {criterion.description !== '' && (
             <p className={styles.description}>{criterion.description}</p>

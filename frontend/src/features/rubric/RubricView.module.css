@@ -66,3 +66,7 @@
   font-weight: var(--weight-bold);
   font-variant-numeric: tabular-nums;
 }
+
+.edit {
+  margin-inline-start: auto;
+}

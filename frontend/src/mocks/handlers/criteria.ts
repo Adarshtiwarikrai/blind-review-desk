@@ -3,17 +3,24 @@ import { http, HttpResponse } from 'msw';
 import type { ApiErrorDetail, Criterion, CriterionInput, ItemList } from '../../api/types';
 import type { MockCriterion } from '../fixtures/criteria';
 import { db, nextId } from '../fixtures/db';
-import { apiError, malformed, projectAccess, readObject, validationError } from './support';
+import {
+  apiError,
+  malformed,
+  notFound,
+  projectAccess,
+  readObject,
+  validationError,
+} from './support';
 
 const KEY_PATTERN = /^[a-z][a-z0-9_]{1,30}$/;
 
-function toCriterion(stored: MockCriterion): Criterion {
+export function toCriterion(stored: MockCriterion): Criterion {
   const criterion: Partial<MockCriterion> = { ...stored };
   delete criterion.project_id;
   return criterion as Criterion;
 }
 
-function criteriaOf(projectId: number): MockCriterion[] {
+export function criteriaOf(projectId: number): MockCriterion[] {
   return db.criteria
     .filter((criterion) => criterion.project_id === projectId)
     .sort((a, b) => a.position - b.position);
@@ -138,5 +145,43 @@ export const criteriaHandlers = [
       ...replacement,
     ];
     return HttpResponse.json<ItemList<Criterion>>({ items: replacement.map(toCriterion) });
+  }),
+
+  // Wording only, and the one change to a rubric that is still possible after publishing.
+  http.patch('*/api/v1/projects/:pid/criteria/:cid', async ({ request, params }) => {
+    const access = projectAccess(request, params.pid, ['owner']);
+    if (access instanceof Response) return access;
+    const body = await readObject(request);
+    if (!body) return malformed();
+    const criterion = db.criteria.find(
+      (candidate) =>
+        candidate.id === Number(params.cid) && candidate.project_id === access.project.id,
+    );
+    if (!criterion) return notFound();
+
+    const { title, description } = body;
+    const details: ApiErrorDetail[] = Object.keys(body)
+      .filter((field) => field !== 'title' && field !== 'description')
+      .map((field) => ({ field, issue: 'Unknown field.' }));
+    // `null` means "leave as it is", as in `CriterionUpdate`.
+    if (
+      title !== undefined &&
+      title !== null &&
+      (typeof title !== 'string' || title.length < 1 || title.length > 200)
+    ) {
+      details.push({ field: 'title', issue: 'Must be between 1 and 200 characters.' });
+    }
+    if (
+      description !== undefined &&
+      description !== null &&
+      (typeof description !== 'string' || description.length > 2000)
+    ) {
+      details.push({ field: 'description', issue: 'Must be at most 2000 characters.' });
+    }
+    if (details.length > 0) return validationError(details);
+
+    if (typeof title === 'string') criterion.title = title;
+    if (typeof description === 'string') criterion.description = description;
+    return HttpResponse.json<Criterion>(toCriterion(criterion));
   }),
 ];

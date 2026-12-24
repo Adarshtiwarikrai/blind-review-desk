@@ -27,12 +27,16 @@ export type UpdateProjectInput = Partial<
   >
 >;
 
-/** Projects the caller belongs to (all of them for an admin), newest first, page by page. */
-export function useProjects() {
+/**
+ * Projects the caller belongs to (all of them for an admin), newest first, page by page;
+ * `status` keeps those in one status. Every filter is cached below `projectKeys.list()`, so a
+ * change to a project refreshes them all.
+ */
+export function useProjects(status: Project['status'] | null = null) {
   return useInfiniteQuery({
-    queryKey: projectKeys.list(),
+    queryKey: [...projectKeys.list(), status ?? 'all'] as const,
     queryFn: ({ pageParam, signal }) =>
-      api.get<Page<Project>>('/projects', { query: { cursor: pageParam }, signal }),
+      api.get<Page<Project>>('/projects', { query: { status, cursor: pageParam }, signal }),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.next_cursor,
   });

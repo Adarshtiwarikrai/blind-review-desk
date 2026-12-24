@@ -1,3 +1,4 @@
+import { seedAssignments, type MockAssignment } from './assignments';
 import { seedCriteria, type MockCriterion } from './criteria';
 import { seedBatches, seedItems, type MockBatch, type MockItem } from './items';
 import { seedMembers, seedProjects, type MockMember, type MockProject } from './projects';
@@ -14,6 +15,12 @@ interface MockDb {
   criteria: MockCriterion[];
   batches: MockBatch[];
   items: MockItem[];
+  assignments: MockAssignment[];
+  /**
+   * Length of a lease in seconds, overriding the project's `lease_minutes`, so that an expiry
+   * can be watched without waiting five minutes. `null` uses the project setting.
+   */
+  leaseSeconds: number | null;
   /** The signed-in user; stands in for the `kd_session` cookie. */
   sessionUserId: number | null;
   nextId: number;
@@ -28,6 +35,19 @@ function storedSession(): number | null {
   return Number.isInteger(id) ? id : null;
 }
 
+const LEASE_KEY = 'kd_mock_lease_seconds';
+
+/**
+ * In the browser a short lease is asked for once, in the address (`?mock_lease_seconds=150`),
+ * and then kept for the tab so it survives navigation and reloads. `0` or junk clears it.
+ */
+function storedLeaseSeconds(): number | null {
+  const asked = new URLSearchParams(window.location.search).get('mock_lease_seconds');
+  if (asked !== null) window.sessionStorage.setItem(LEASE_KEY, asked);
+  const seconds = Number(window.sessionStorage.getItem(LEASE_KEY));
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
 function seed(): MockDb {
   return {
     users: seedUsers(),
@@ -36,6 +56,8 @@ function seed(): MockDb {
     criteria: seedCriteria(),
     batches: seedBatches(),
     items: seedItems(),
+    assignments: seedAssignments(),
+    leaseSeconds: storedLeaseSeconds(),
     sessionUserId: storedSession(),
     nextId: 1000,
   };
@@ -52,6 +74,7 @@ export function setSession(userId: number | null): void {
 /** Back to the seed data and signed out. Tests call this after each test. */
 export function resetDb(): void {
   window.sessionStorage.removeItem(SESSION_KEY);
+  window.sessionStorage.removeItem(LEASE_KEY);
   Object.assign(db, seed());
 }
 
@@ -61,6 +84,11 @@ export function signInAs(email: string): MockUser {
   if (!user) throw new Error(`No mock user with email ${email}`);
   setSession(user.id);
   return user;
+}
+
+/** Make every lease the mock hands out last `seconds`; `null` goes back to the project setting. */
+export function setMockLeaseSeconds(seconds: number | null): void {
+  db.leaseSeconds = seconds;
 }
 
 export function nextId(): number {

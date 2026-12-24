@@ -1,0 +1,507 @@
+import { useMemo, useRef, useState } from 'react';
+
+import { isApiError, type ApiError } from '../../api/errors';
+import {
+  ASSIGNMENT_CLOSED,
+  fetchAssignment,
+  useReleaseAssignment,
+  useSubmitAssignment,
+} from '../../api/hooks/assignments';
+import type { Assignment, Criterion, DraftScore, Project } from '../../api/types';
+import { Alert } from '../../components/Alert';
+import { Button } from '../../components/Button';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { errorMessage } from '../../components/ErrorState';
+import { Field } from '../../components/Field';
+import { TextArea } from '../../components/inputs';
+import { useToast } from '../../components/Toast';
+import { useCurrentUser } from '../auth/CurrentUser';
+import { CriterionCard } from './CriterionCard';
+import {
+  COMMENT_FIELD,
+  completeDraft,
+  fieldOrder,
+  inOrder,
+  isEmptyDraft,
+  rationaleField,
+  scaleOptions,
+  scoredCount,
+  scoreOf,
+  serverDraft,
+  serverFieldErrors,
+  toSubmitInput,
+  validateDraft,
+  valueField,
+  withScore,
+  type FieldErrors,
+  type ReviewDraft,
+} from './draft';
+import { backupKey, clearBackup, readBackup, writeBackup } from './draftBackup';
+import { ItemPane } from './ItemPane';
+import { LeaseExpiredDialog } from './LeaseExpiredDialog';
+import { LeaseTimer } from './LeaseTimer';
+import { SaveStatus } from './SaveStatus';
+import { ShortcutHelpDialog } from './ShortcutHelpDialog';
+import { useDraftAutosave } from './useDraftAutosave';
+import { useLease } from './useLease';
+import { useReviewShortcuts } from './useReviewShortcuts';
+import styles from './Workspace.module.css';
+
+interface WorkspaceProps {
+  project: Project;
+  assignment: Assignment;
+  /** The review is in: the page moves on to the next item. */
+  onSubmitted: (assignment: Assignment) => void;
+  /** The item went back to the queue at the reviewer's request. */
+  onSkipped: (assignment: Assignment) => void;
+  /** The API says this review is in already (submitted from another tab). */
+  onAlreadySubmitted: (assignment: Assignment) => void;
+  /**
+   * The lease ran out and the reviewer wants the item back. Resolves when a claim was answered:
+   * `true` when it handed out this item again, `false` for another item or none (the page deals
+   * with those). Rejects when the claim failed.
+   */
+  onClaimAgain: (assignment: Assignment, draft: ReviewDraft) => Promise<boolean>;
+  /** The reviewer leaves an expired review for the queue page. */
+  onLeave: () => void;
+}
+
+/**
+ * The review of one item: the item on the left, the rubric on the right (one column under
+ * 900 px). It is mounted once per item, so everything typed lives here until it is submitted.
+ */
+export function Workspace({
+  project,
+  assignment,
+  onSubmitted,
+  onSkipped,
+  onAlreadySubmitted,
+  onClaimAgain,
+  onLeave,
+}: WorkspaceProps) {
+  const criteria = useMemo(() => inOrder(assignment.criteria), [assignment.criteria]);
+  const user = useCurrentUser();
+  const showToast = useToast();
+  const saved = useMemo(() => serverDraft(assignment), [assignment]);
+  const storageKey = backupKey(user.id, assignment.item.id);
+  // Entries this browser still holds for the item and the API does not (see draftBackup.ts).
+  const [restored] = useState<ReviewDraft | null>(() => {
+    const kept = readBackup(storageKey);
+    if (kept === null) return null;
+    const draft = completeDraft(kept, criteria);
+    return JSON.stringify(draft) === JSON.stringify(saved) ? null : draft;
+  });
+  const [draft, setDraft] = useState<ReviewDraft>(() => restored ?? saved);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  const [errors, setErrors] = useState<FieldErrors>({});
+  /** What stopped a submit or a save and belongs to no single field. */
+  const [formError, setFormError] = useState<string | null>(null);
+  // The lease on the item is over: nothing more can be saved to this assignment.
+  const [leaseEnded, setLeaseEnded] = useState(false);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [claim, setClaim] = useState<{ pending: boolean; error: unknown }>({
+    pending: false,
+    error: null,
+  });
+  // The criterion the number keys act on. It follows focus, and `j`/`k` move it.
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [confirmingSkip, setConfirmingSkip] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  // Submitted or skipped: late answers about this assignment no longer matter.
+  const finished = useRef(false);
+
+  const submit = useSubmitAssignment(project.id);
+  const release = useReleaseAssignment(project.id);
+
+  /**
+   * A 409 from any call on the assignment: the item is no longer the reviewer's. Saving stops,
+   * everything entered so far (saved or not) is copied to this browser, so that a later claim
+   * of the item starts from it, and the recovery dialog explains what happened.
+   */
+  function onAssignmentRefused(error?: ApiError) {
+    if (finished.current) return;
+    autosave.stop();
+    writeBackup(storageKey, draftRef.current);
+    const explain = () => {
+      if (finished.current) return;
+      setHelpOpen(false);
+      setConfirmingSkip(false);
+      setLeaseEnded(true);
+      setRecoveryOpen(true);
+    };
+    if (error?.code !== ASSIGNMENT_CLOSED) return explain();
+    // "Closed" does not say how. Expired (or given back) is the same story as a lease that ran
+    // out; submitted means this review went in from somewhere else and there is nothing to redo.
+    fetchAssignment(assignment.id).then((current) => {
+      if (current.status !== 'submitted') return explain();
+      if (finished.current) return;
+      finished.current = true;
+      clearBackup(storageKey);
+      onAlreadySubmitted(assignment);
+    }, explain);
+  }
+
+  function claimAgain() {
+    if (claim.pending) return;
+    setClaim({ pending: true, error: null });
+    onClaimAgain(assignment, draftRef.current).then(
+      (sameItem) => {
+        setClaim({ pending: false, error: null });
+        // Another item, or none: the page replaces this workspace and shows the entries itself.
+        if (!sameItem) return;
+        setLeaseEnded(false);
+        setRecoveryOpen(false);
+        setFormError(null);
+        // The entries on this page are the draft of the new assignment (`useDraftAutosave`
+        // moves over to it and saves them at once).
+        autosave.resume();
+        showToast({
+          tone: 'success',
+          message: 'You have the item again. What you had entered is still here.',
+        });
+      },
+      (error: unknown) => setClaim({ pending: false, error }),
+    );
+  }
+
+  /** Put the `details` of a 422 on their fields; what has no field goes above the buttons. */
+  function showServerErrors(error: ApiError, prefix: string, focus: boolean) {
+    const { fields, other } = serverFieldErrors(error.details, criteria);
+    setErrors((current) => ({ ...current, ...fields }));
+    const general =
+      Object.keys(fields).length === 0 && other.length === 0 ? [error.message] : other;
+    setFormError(general.length === 0 ? null : `${prefix} ${general.join(' ')}`);
+    if (focus) focusFirstError(fields);
+  }
+
+  const autosave = useDraftAutosave({
+    assignmentId: assignment.id,
+    draft,
+    saved,
+    backupKey: storageKey,
+    onRefused: (error) => {
+      if (error.status === 409) onAssignmentRefused(error);
+      // Focus stays where the reviewer is typing: the message appears on the field instead.
+      else if (!finished.current) showServerErrors(error, 'The draft was not saved:', false);
+    },
+  });
+  const lease = useLease({
+    assignment,
+    leaseMinutes: project.lease_minutes,
+    paused: leaseEnded || submit.isPending || release.isPending,
+    onRefused: onAssignmentRefused,
+  });
+
+  async function extendLease() {
+    if ((await lease.extend()) === 'failed') {
+      showToast({
+        tone: 'error',
+        message: 'Could not extend your time: the server could not be reached.',
+      });
+    }
+  }
+
+  /** The countdown is at zero by this clock; the API's clock decides. */
+  async function confirmLeaseEnd() {
+    // No answer either way: the lease has run out as far as anyone here can tell.
+    if ((await lease.extend()) === 'failed') onAssignmentRefused();
+  }
+
+  // --- Entering ---------------------------------------------------------------------------------
+
+  function clearError(field: string) {
+    setFormError(null);
+    setErrors((current) => {
+      if (!(field in current)) return current;
+      const rest = { ...current };
+      delete rest[field];
+      return rest;
+    });
+  }
+
+  function changeScore(criterion: Criterion, change: Partial<DraftScore>) {
+    clearError('value' in change ? valueField(criterion) : rationaleField(criterion));
+    setDraft((current) => withScore(current, criterion, change));
+  }
+
+  function changeComment(comment: string) {
+    clearError(COMMENT_FIELD);
+    setDraft((current) => ({ ...current, comment }));
+  }
+
+  // --- Focus ------------------------------------------------------------------------------------
+
+  function card(index: number): HTMLElement | null {
+    return formRef.current?.querySelector(`[data-criterion-index="${index}"]`) ?? null;
+  }
+
+  /** Put focus on the scale of a criterion: its chosen value, or its first when none is chosen. */
+  function focusScale(index: number) {
+    const radios = card(index)?.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    const target = Array.from(radios ?? []).find((radio) => radio.checked) ?? radios?.[0];
+    target?.focus();
+  }
+
+  function focusFirstError(found: FieldErrors) {
+    const field = fieldOrder(criteria).find((name) => name in found);
+    if (field === undefined) return;
+    if (field === COMMENT_FIELD) {
+      formRef.current?.querySelector<HTMLElement>('[data-comment]')?.focus();
+      return;
+    }
+    const index = criteria.findIndex(
+      (criterion) => valueField(criterion) === field || rationaleField(criterion) === field,
+    );
+    if (field.endsWith('.value')) focusScale(index);
+    else card(index)?.querySelector('textarea')?.focus();
+  }
+
+  // --- Submit and skip --------------------------------------------------------------------------
+
+  function submitReview() {
+    if (submit.isPending || release.isPending || finished.current) return;
+    if (leaseEnded) {
+      setRecoveryOpen(true);
+      return;
+    }
+    const found = validateDraft(draft, criteria);
+    setErrors(found);
+    const count = Object.keys(found).length;
+    if (count > 0) {
+      setFormError(
+        `Not submitted: ${count === 1 ? '1 field needs' : `${count} fields need`} your attention.`,
+      );
+      focusFirstError(found);
+      return;
+    }
+    setFormError(null);
+    // The scores travel with the submit; a draft save arriving after it would be refused.
+    autosave.stop();
+    submit.mutate(
+      { assignmentId: assignment.id, input: toSubmitInput(draft, criteria) },
+      {
+        onSuccess: () => {
+          finished.current = true;
+          clearBackup(storageKey);
+          onSubmitted(assignment);
+        },
+        onError: (error) => {
+          if (isApiError(error) && error.status === 409) {
+            onAssignmentRefused(error);
+            return;
+          }
+          autosave.resume();
+          if (isApiError(error) && error.status === 422) {
+            showServerErrors(error, 'Not submitted:', true);
+          } else {
+            setFormError(
+              `Not submitted: ${errorMessage(error)} What you entered is kept; submit again when you are ready.`,
+            );
+          }
+        },
+      },
+    );
+  }
+
+  function requestSkip() {
+    if (submit.isPending || release.isPending || finished.current) return;
+    if (isEmptyDraft(draft)) skip();
+    else setConfirmingSkip(true);
+  }
+
+  function skip() {
+    const done = () => {
+      finished.current = true;
+      clearBackup(storageKey);
+      onSkipped(assignment);
+    };
+    // Its lease is over, so the item is back in the queue already: that is what skipping asks for.
+    if (leaseEnded) return done();
+    autosave.stop();
+    release.mutate(assignment.id, {
+      onSuccess: done,
+      onError: (error) => {
+        if (isApiError(error) && error.status === 409) return done();
+        autosave.resume();
+        if (!confirmingSkip) {
+          showToast({ tone: 'error', message: `Could not skip: ${errorMessage(error)}` });
+        }
+      },
+    });
+  }
+
+  function closeSkipDialog() {
+    setConfirmingSkip(false);
+    release.reset();
+  }
+
+  useReviewShortcuts({
+    onOption: (position) => {
+      const criterion = criteria[activeIndex];
+      const option = criterion && scaleOptions(criterion)[position - 1];
+      if (!criterion || !option) return;
+      changeScore(criterion, { value: option.value });
+      card(activeIndex)
+        ?.querySelector<HTMLInputElement>(`input[type="radio"][value="${option.value}"]`)
+        ?.focus();
+    },
+    onMove: (delta) => {
+      const next = Math.min(criteria.length - 1, Math.max(0, activeIndex + delta));
+      setActiveIndex(next);
+      focusScale(next);
+    },
+    onRationale: () => card(activeIndex)?.querySelector('textarea')?.focus(),
+    onSkip: requestSkip,
+    onSubmit: submitReview,
+    onHelp: () => setHelpOpen(true),
+    onLeaveField: (field) => {
+      const own = field.closest<HTMLElement>('[data-criterion-index]')?.dataset.criterionIndex;
+      focusScale(own === undefined ? activeIndex : Number(own));
+    },
+  });
+
+  return (
+    <div className={styles.panes}>
+      <ItemPane item={assignment.item} />
+      <form
+        ref={formRef}
+        className={styles.rubric}
+        aria-label="Your review"
+        noValidate
+        // Nothing submits this form implicitly: a stray Enter must not end a review.
+        onSubmit={(event) => event.preventDefault()}
+      >
+        <div className={styles.rubricHeader}>
+          <h3 className={styles.heading}>Rubric</h3>
+          <div className={styles.status}>
+            <Progress scored={scoredCount(draft, criteria)} total={criteria.length} />
+            <SaveStatus state={autosave.state} />
+          </div>
+        </div>
+        <LeaseTimer
+          expiresAt={lease.expiresAt}
+          ended={leaseEnded}
+          extending={lease.extending}
+          onExtend={() => void extendLease()}
+          onElapsed={() => void confirmLeaseEnd()}
+        />
+        {leaseEnded && (
+          <Alert tone="warning" className={styles.expired}>
+            <span>
+              Your time on this item ran out. What you entered is kept, but it cannot be saved or
+              submitted until you claim the item again.
+            </span>
+            <Button size="sm" loading={claim.pending} onClick={claimAgain}>
+              Claim again
+            </Button>
+          </Alert>
+        )}
+        {restored !== null && (
+          <Alert tone="info">
+            Entries from this browser that had not been saved yet were restored.
+          </Alert>
+        )}
+        <div className={styles.legend}>
+          <p>
+            Every criterion needs a value. <span aria-hidden="true">*</span>
+            <span className="visually-hidden">An asterisk</span> marks a rationale that is required.
+          </p>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-keyshortcuts="Shift+?"
+            onClick={() => setHelpOpen(true)}
+          >
+            Keyboard shortcuts
+          </Button>
+        </div>
+        <ol className={styles.criteria} aria-label="Criteria">
+          {criteria.map((criterion, index) => (
+            <CriterionCard
+              key={criterion.id}
+              criterion={criterion}
+              index={index}
+              score={scoreOf(draft, criterion)}
+              active={index === activeIndex}
+              valueError={errors[valueField(criterion)]}
+              rationaleError={errors[rationaleField(criterion)]}
+              onValue={(value) => changeScore(criterion, { value })}
+              onRationale={(rationale) => changeScore(criterion, { rationale })}
+              onActivate={() => setActiveIndex(index)}
+            />
+          ))}
+        </ol>
+        <Field
+          label="Overall comment"
+          hint="Optional. Anything about this item that the scores do not say."
+          error={errors[COMMENT_FIELD]}
+        >
+          {(control) => (
+            <TextArea
+              {...control}
+              data-comment
+              value={draft.comment}
+              onChange={(event) => changeComment(event.target.value)}
+            />
+          )}
+        </Field>
+        <div className={styles.actions}>
+          {formError !== null && (
+            <Alert tone="error" role="alert" className={styles.formError}>
+              {formError}
+            </Alert>
+          )}
+          <Button aria-keyshortcuts="S" loading={release.isPending} onClick={requestSkip}>
+            Skip
+          </Button>
+          <Button
+            variant="primary"
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            loading={submit.isPending}
+            onClick={submitReview}
+          >
+            Submit and next
+          </Button>
+        </div>
+      </form>
+      <ShortcutHelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <LeaseExpiredDialog
+        open={recoveryOpen}
+        claiming={claim.pending}
+        error={claim.error}
+        onClaimAgain={claimAgain}
+        onLeave={onLeave}
+        onClose={() => setRecoveryOpen(false)}
+      />
+      <ConfirmDialog
+        open={confirmingSkip}
+        title="Skip this item?"
+        confirmLabel="Skip item"
+        tone="danger"
+        pending={release.isPending}
+        error={release.error}
+        onCancel={closeSkipDialog}
+        onConfirm={skip}
+      >
+        <p>
+          The item goes back to the queue for any reviewer, and what you entered for it is
+          discarded.
+        </p>
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+function Progress({ scored, total }: { scored: number; total: number }) {
+  return (
+    <div className={styles.progress}>
+      <progress max={total} value={scored} aria-label="Criteria scored" />
+      <span>
+        {scored} of {total} scored
+      </span>
+    </div>
+  );
+}
