@@ -6,6 +6,8 @@ export interface SeenRequest {
   method: string;
   /** Path below `/api/v1`. */
   path: string;
+  /** The query string, to read with `URLSearchParams`; empty when there is none. */
+  search: string;
   /** The parsed JSON body, or `undefined` when the request has none. */
   body: unknown;
 }
@@ -33,6 +35,7 @@ export function recordRequests(): RequestLog {
       const entry: SeenRequest = {
         method: request.method,
         path: new URL(request.url).pathname.replace('/api/v1', ''),
+        search: new URL(request.url).search,
         body: undefined,
       };
       all.push(entry);
