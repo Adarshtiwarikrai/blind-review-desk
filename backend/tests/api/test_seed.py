@@ -5,6 +5,7 @@ import json
 import statistics
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 
 import pytest
 from fastapi.testclient import TestClient
@@ -138,6 +139,35 @@ class TestSeed:
             assert min(of_model) < 30
             assert max(of_model) > 570
             assert 250 < statistics.fmean(of_model) < 350
+
+    def test_the_order_of_the_items_does_not_give_the_model_away_either(self, db: Session) -> None:
+        """QA defect M2-D9. A reviewer sees ``item.id`` too, and the queue hands items out by
+        priority and id: neither the id nor the order in which items come up may follow the
+        models. (Written model by model, ``id % 3`` was the model.)"""
+        seed.main(["--reset", *NO_REVIEWS])
+
+        rows = db.execute(select(Item.id, Item.model_label, Item.priority)).all()
+        labels = sorted({label for _, label, _ in rows})
+        assert len(labels) == 3
+
+        # No residue class of the id belongs to one model.
+        for modulus in (2, 3, 4, 5, 6):
+            for residue in range(modulus):
+                counts = Counter(label for id_, label, _ in rows if id_ % modulus == residue)
+                assert len(counts) == 3, (modulus, residue)
+                assert max(counts.values()) < 0.5 * sum(counts.values()), (modulus, residue)
+
+        # In the order the queue serves them, the next item's model cannot be told from the
+        # last one's: every model follows every model, itself included, about equally often.
+        queue = [label for _, label, _ in sorted(rows, key=lambda row: (-row[2], row[0]))]
+        follows = Counter(pairwise(queue))
+        assert len(follows) == 9
+        assert max(follows.values()) < 2 * min(follows.values()), follows
+        # And each model's items are spread over the whole range of ids.
+        lowest = min(id_ for id_, _, _ in rows)
+        for label in labels:
+            places = [id_ - lowest for id_, of, _ in rows if of == label]
+            assert 250 < statistics.fmean(places) < 350
 
     def test_a_negative_number_of_reviews_is_refused(self) -> None:
         with pytest.raises(SystemExit):

@@ -219,9 +219,11 @@ def _summary(rng: random.Random, article: Article, model_label: str) -> str:
 def build_items() -> bytes:
     """The 600 demo items as a JSONL file: 200 articles, each summarised by 3 models.
 
-    The external ids are opaque (``summary-0417``) and handed out in a shuffled order: a
-    reviewer sees them, and in a blind project neither the id nor its neighbours may give the
-    model away.
+    A reviewer sees an item's external id and its database id, and the queue hands items out
+    in id order. In a blind project none of that may give the model away, so the lines of the
+    file are shuffled (database ids follow the order of the file; written model by model,
+    ``id % 3`` was the model and the queue served the three models in strict rotation) and the
+    external ids are opaque (``summary-0417``) and shuffled independently of that.
     """
     rng = random.Random(SEED)
     rows: list[dict[str, object]] = []
@@ -237,6 +239,7 @@ def build_items() -> bytes:
                     "priority": 10 if number <= 20 else 0,
                 }
             )
+    rng.shuffle(rows)
     codes = list(range(1, len(rows) + 1))
     rng.shuffle(codes)
     return "\n".join(
