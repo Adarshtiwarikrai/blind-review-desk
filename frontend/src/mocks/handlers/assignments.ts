@@ -176,8 +176,18 @@ function ownAssignment(request: Request, aid: string | readonly string[] | undef
   return { user, assignment } satisfies Owned;
 }
 
-/** What stops work on an assignment: 409 once the lease has passed or the review is over. */
+/**
+ * What stops work on an assignment, in the backend's order: 409 when the project is archived,
+ * once the lease has passed, or when the review is over.
+ */
 function closedAnswer(assignment: MockAssignment): Response | null {
+  if (projectOf(assignment).status === 'archived') {
+    return apiError(
+      409,
+      'project_archived',
+      'This project is archived. Reviews in it can no longer be changed or submitted.',
+    );
+  }
   if (
     assignment.status === 'expired' ||
     (assignment.status === 'claimed' && leasePassed(assignment))

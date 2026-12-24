@@ -8,6 +8,7 @@ import {
   malformed,
   notFound,
   projectAccess,
+  projectArchived,
   readObject,
   validationError,
 } from './support';
@@ -179,6 +180,7 @@ export const criteriaHandlers = [
       details.push({ field: 'description', issue: 'Must be at most 2000 characters.' });
     }
     if (details.length > 0) return validationError(details);
+    if (access.project.status === 'archived') return projectArchived();
 
     if (typeof title === 'string') criterion.title = title;
     if (typeof description === 'string') criterion.description = description;

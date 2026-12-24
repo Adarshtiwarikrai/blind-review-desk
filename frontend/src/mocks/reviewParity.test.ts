@@ -122,4 +122,62 @@ describe('M2-D8: parity of the review mock with the backend', () => {
     expect((await call('GET', `/assignments/${id}`)).status).toBe(404);
     expect((await call('PUT', `/assignments/${id}/draft`, {})).status).toBe(404);
   });
+
+  it('makes an archived project read-only and ends the claims that were open (backend: test_archived.py)', async () => {
+    const { id } = await claimAsRita();
+    await call('PUT', `/assignments/${id}/draft`, { comment: 'Half done.' });
+    const item = db.items.find((candidate) => candidate.id === 7);
+    if (!item) throw new Error('Expected item 7');
+    const slotsBefore = item.slots_taken;
+
+    signInAs('olivia@kappa.test');
+    expect((await call('POST', `/projects/${ACTIVE_PROJECT_ID}/archive`)).status).toBe(200);
+    const archived = { status: 409, body: { error: { code: 'project_archived' } } };
+    expect(
+      await call('PATCH', `/projects/${ACTIVE_PROJECT_ID}`, { name: 'Renamed' }),
+    ).toMatchObject(archived);
+    expect(
+      await call('PATCH', `/projects/${ACTIVE_PROJECT_ID}/criteria/1`, { title: 'Reworded' }),
+    ).toMatchObject(archived);
+    // Access can still be managed.
+    expect(
+      (await call('PATCH', `/projects/${ACTIVE_PROJECT_ID}/members/5`, { role: 'adjudicator' }))
+        .status,
+    ).toBe(200);
+
+    signInAs('rita@kappa.test');
+    expect(item.slots_taken).toBe(slotsBefore - 1);
+    expect(await call('PUT', `/assignments/${id}/draft`, { comment: 'late' })).toMatchObject(
+      archived,
+    );
+    expect(await call('POST', `/assignments/${id}/heartbeat`)).toMatchObject(archived);
+    expect(await call('POST', `/assignments/${id}/release`)).toMatchObject(archived);
+    expect(await call('POST', `/assignments/${id}/submit`, { scores: {} })).toMatchObject(archived);
+    expect(await call('POST', `/projects/${ACTIVE_PROJECT_ID}/assignments/claim`)).toMatchObject({
+      status: 409,
+      body: { error: { code: 'project_not_active' } },
+    });
+    // The draft of the ended claim stays readable.
+    expect((await call('GET', `/assignments/${id}`)).body).toMatchObject({
+      status: 'expired',
+      lease_seconds_remaining: 0,
+      draft: { comment: 'Half done.' },
+    });
+  });
+
+  it('ends the claim of a reviewer who is removed, and gives the slot back', async () => {
+    const { id } = await claimAsRita();
+    const rita = db.sessionUserId;
+    const item = db.items.find((candidate) => candidate.id === 7);
+    if (!item || rita === null) throw new Error('Expected item 7 and a signed-in user');
+    const slotsBefore = item.slots_taken;
+
+    signInAs('olivia@kappa.test');
+    expect((await call('DELETE', `/projects/${ACTIVE_PROJECT_ID}/members/${rita}`)).status).toBe(
+      204,
+    );
+
+    expect(db.assignments.find((assignment) => assignment.id === id)?.status).toBe('expired');
+    expect(item.slots_taken).toBe(slotsBefore - 1);
+  });
 });

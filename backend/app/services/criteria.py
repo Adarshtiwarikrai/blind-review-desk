@@ -66,9 +66,17 @@ def replace_criteria(
 def update_criterion(
     db: Session, *, project_id: int, criterion_id: int, data: CriterionUpdate
 ) -> Criterion:
+    # Shared: the project must stay as it is while the wording changes, nothing more.
+    project = projects_repo.lock(db, project_id, shared=True)
     criterion = criteria_repo.get(db, project_id=project_id, criterion_id=criterion_id)
     if criterion is None:
+        db.rollback()
         raise ApiError.not_found()
+    if project.status == "archived":
+        db.rollback()
+        raise ApiError.conflict(
+            "project_archived", "This project is archived and can no longer be changed."
+        )
     for field, value in data.model_dump(exclude_unset=True, exclude_none=True).items():
         setattr(criterion, field, value)
     db.commit()

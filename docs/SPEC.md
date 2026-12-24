@@ -209,16 +209,16 @@ Conventions (apply to every endpoint):
 | GET | `/projects` | Projects the caller belongs to (all for admin), paginated, `status` filter | user |
 | POST | `/projects` | Create draft project; caller becomes owner | user |
 | GET | `/projects/{pid}` | Project with caller's role and item counts by status | member |
-| PATCH | `/projects/{pid}` | Edit name, description, settings (`reviews_per_item` only while draft) | owner |
+| PATCH | `/projects/{pid}` | Edit name, description, settings (`reviews_per_item` only while draft; 409 `project_archived` once archived) | owner |
 | POST | `/projects/{pid}/publish` | draft -> active; needs >= 1 criterion; freezes rubric | owner |
-| POST | `/projects/{pid}/archive` | active -> archived; claims then return 409 `project_not_active` | owner |
+| POST | `/projects/{pid}/archive` | active -> archived: read-only from then on, open claims end ("Archived projects" below) | owner |
 | GET | `/projects/{pid}/members` | List members | member |
 | POST | `/projects/{pid}/members` | Add by `{email, role}`; 404 `user_not_found`, 409 `already_member` | owner |
-| PATCH | `/projects/{pid}/members/{uid}` | Change role | owner |
-| DELETE | `/projects/{pid}/members/{uid}` | Remove; 409 `last_owner` | owner |
+| PATCH | `/projects/{pid}/members/{uid}` | Change role; a reviewer who stops being one gives up the item they hold | owner |
+| DELETE | `/projects/{pid}/members/{uid}` | Remove; 409 `last_owner`; a reviewer's open claim ends | owner |
 | GET | `/projects/{pid}/criteria` | Ordered rubric | member |
 | PUT | `/projects/{pid}/criteria` | Replace the full ordered list (draft only, else 409 `rubric_frozen`) | owner |
-| PATCH | `/projects/{pid}/criteria/{cid}` | Edit `title`/`description` only (allowed after publish) | owner |
+| PATCH | `/projects/{pid}/criteria/{cid}` | Edit `title`/`description` only (allowed after publish, 409 `project_archived` once archived) | owner |
 | POST | `/projects/{pid}/imports` | Multipart `file` (JSONL), query `mode=strict|skip_invalid` | owner |
 | GET | `/projects/{pid}/imports` | Import history, paginated | owner |
 | GET | `/projects/{pid}/items` | Filters `status`, `model_label`, `q` (external_id prefix); paginated | owner, adjudicator |
@@ -406,7 +406,7 @@ member but no longer a reviewer gets 403.
 | `POST /assignments/{aid}/submit` | 200 `Assignment` (`status: "submitted"`). Body `SubmitInput` |
 
 **Order of checks** on draft, heartbeat, release and submit: the shape of the body (422; 400 when it is not JSON), then
-the assignment and the caller's membership (404, 403), then the lease (409
+the assignment and the caller's membership (404, 403), then the project (409 `project_archived`), then the lease (409
 `lease_expired` once `lease_expires_at < now`, whether or not the slot has been handed on; 409 `assignment_closed` for a
 submitted or released assignment), then the content against the rubric (422). A well-formed body on an expired lease is
 therefore 409, a malformed one 422.
@@ -426,7 +426,33 @@ clock, which may be off by more than a lease. The client sends a heartbeat every
 more when its countdown reaches zero, and never two automatic heartbeats within 5 s.
 
 **Error codes added in Milestone 2** (all 409): `claim_conflict`, `lease_expired`, `assignment_closed`.
-`project_not_active` is also the answer to a claim outside an active project.
+`project_not_active` is also the answer to a claim outside an active project, and `project_archived` to every write in
+an archived one.
+
+**Archived projects.** Archiving makes a project read-only, so that what is exported or reported from it cannot change
+afterwards. Decided at the Milestone 2 review; before, an archived project still took settings changes and reviews that
+were under way.
+- 409 `project_archived`: `PATCH /projects/{pid}`, `PATCH .../criteria/{cid}`, imports, and draft, heartbeat, release and
+  submit on any assignment of the project. `PUT .../criteria` stays 409 `rubric_frozen` and a claim 409
+  `project_not_active`, as before.
+- Claims that are open at the moment of archiving end then, exactly like a lease that ran out: the assignment becomes
+  `expired`, its slot is given back, its draft stays readable on `GET /assignments/{aid}`. A review is in an archived
+  project only if its submit was answered 200 before the archive was. The client tells the reviewer that the project was
+  archived and keeps what they typed on the page for copying.
+- Everything stays readable for the roles that could read it.
+- Membership can still be changed. Who may read an archived project is access control, not part of what was archived: an
+  owner must be able to let an auditor in and to remove someone who has left.
+- There is no way back from archived.
+
+Archiving runs as two transactions: the first sets the status under the project row lock, the second ends the open
+claims (assignment rows, then item rows: the queue's lock order, which puts the project row last). No claim can be
+created in between: inserting an assignment waits for the first transaction (foreign key to the locked project row),
+and the claim checks the project's status again before it commits.
+
+**Reviewers who stop being reviewers.** Removing a reviewer from a project, or changing their role, ends the claim they
+hold in the same way (second transaction, `expired`, slot given back). Their requests on the assignment are answered
+404 (removed) or 403 (other role) from the moment the membership change commits; the client says so and stops retrying.
+If they are made a reviewer again, their next claim of that item starts from the draft they had saved (3.5.1).
 
 **Shapes** (in `frontend/src/api/types.ts`, beside `Assignment` of 3.4; they were declared beside the frontend hooks
 before):

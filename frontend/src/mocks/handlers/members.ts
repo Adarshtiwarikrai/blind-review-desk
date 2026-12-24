@@ -5,6 +5,7 @@ import { db } from '../fixtures/db';
 import type { MockMember } from '../fixtures/projects';
 import {
   apiError,
+  endClaims,
   malformed,
   notFound,
   projectAccess,
@@ -104,6 +105,10 @@ export const memberHandlers = [
     if (!membership) return notFound();
     if (body.role !== 'owner' && isLastOwner(membership)) return lastOwner();
 
+    // Someone who stops being a reviewer gives up the item they hold.
+    if (membership.role === 'reviewer' && body.role !== 'reviewer') {
+      endClaims(access.project.id, membership.user_id);
+    }
     membership.role = body.role;
     return HttpResponse.json<Member>(toMember(membership));
   }),
@@ -118,6 +123,7 @@ export const memberHandlers = [
     if (!membership) return notFound();
     if (isLastOwner(membership)) return lastOwner();
 
+    if (membership.role === 'reviewer') endClaims(access.project.id, membership.user_id);
     db.members.splice(db.members.indexOf(membership), 1);
     return new HttpResponse(null, { status: 204 });
   }),

@@ -414,6 +414,21 @@ describe('rubric, read-only', () => {
     await expectNoAxeViolations(container);
   });
 
+  it('offers no wording edits once the project is archived', async () => {
+    signInAs(OWNER);
+    const archived = db.projects.find((project) => project.id === ACTIVE_PROJECT_ID);
+    if (!archived) throw new Error('Missing the active fixture project');
+    archived.status = 'archived';
+    renderApp(`/projects/${ACTIVE_PROJECT_ID}/rubric`);
+
+    const list = await screen.findByRole('list', { name: 'Criteria' });
+    expect(within(list).getAllByRole('heading', { level: 3 })).toHaveLength(4);
+    expect(
+      screen.getByText('This project is archived. Its rubric can no longer be changed.'),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: /edit wording/i })).not.toBeInTheDocument();
+  });
+
   it('is read-only for a reviewer while the project is still a draft', async () => {
     seedDraftRubric();
     signInAs('rita@kappa.test');

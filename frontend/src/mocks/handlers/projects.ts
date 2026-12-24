@@ -8,9 +8,11 @@ import type { MockUser } from '../fixtures/users';
 import {
   apiError,
   authenticate,
+  endClaims,
   malformed,
   paginate,
   projectAccess,
+  projectArchived,
   readObject,
   roleIn,
   validationError,
@@ -148,6 +150,7 @@ export const projectHandlers = [
 
     const details = projectFieldErrors(body);
     if (details.length > 0) return validationError(details);
+    if (project.status === 'archived') return projectArchived();
     if (typeof body.name === 'string' && nameTaken(body.name, project.id)) return nameConflict();
     if (
       'reviews_per_item' in body &&
@@ -196,6 +199,7 @@ export const projectHandlers = [
       return apiError(409, 'project_not_active', 'Only an active project can be archived.');
     }
     project.status = 'archived';
+    endClaims(project.id);
     return HttpResponse.json<Project>(toProject(project, user));
   }),
 ];

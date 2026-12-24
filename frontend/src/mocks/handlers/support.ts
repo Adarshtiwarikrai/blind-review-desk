@@ -153,3 +153,27 @@ export function paginate<T extends { id: number }>(rows: T[], request: Request):
     next_cursor: hasMore && last ? encodeCursor(last.id) : null,
   });
 }
+
+/** 409 for a write in an archived project: it is read-only (SPEC 3.4.2, "Archived projects"). */
+export function projectArchived(): Response {
+  return apiError(
+    409,
+    'project_archived',
+    'This project is archived and can no longer be changed.',
+  );
+}
+
+/**
+ * End the open claims in a project, or only the one of `reviewerId`: the project was archived,
+ * or the reviewer is no longer one. As when a lease runs out, the assignment becomes `expired`,
+ * keeps its draft, and its slot goes back to the pool.
+ */
+export function endClaims(projectId: number, reviewerId?: number): void {
+  for (const assignment of db.assignments) {
+    if (assignment.project_id !== projectId || assignment.status !== 'claimed') continue;
+    if (reviewerId !== undefined && assignment.reviewer_id !== reviewerId) continue;
+    assignment.status = 'expired';
+    const item = db.items.find((candidate) => candidate.id === assignment.item_id);
+    if (item) item.slots_taken -= 1;
+  }
+}

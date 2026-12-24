@@ -806,28 +806,6 @@ class TestLease:
         assert (response.status_code, error_code(response)) == (409, "assignment_closed")
         assert stored_scores(db, item) == []
 
-    def test_work_in_flight_can_be_finished_after_the_project_is_archived(
-        self,
-        as_user: ClientFactory,
-        rita: User,
-        owner: User,
-        project: Project,
-        db: Session,
-    ) -> None:
-        (item,) = add_items(db, project, owner, 1)
-        client = as_user(rita)
-        mine = claimed(client, project)
-        project.status = "archived"
-        db.commit()
-
-        response = submit(client, mine, {"scores": scores_for(mine)})
-
-        # Archiving stops new claims (409 project_not_active); it does not throw away a review
-        # that was already under way.
-        assert response.status_code == 200
-        assert item_row(db, item.id).submitted_count == 1
-        assert error_code(claim(client, project)) == "project_not_active"
-
     def test_a_late_submit_is_checked_for_the_lease_before_its_content(
         self,
         as_user: ClientFactory,

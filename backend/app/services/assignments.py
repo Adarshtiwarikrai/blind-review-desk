@@ -3,6 +3,9 @@
 
 Lock order, the same for every writer so that none can deadlock another: assignment rows, then
 item rows, then the project row.
+
+An archived project is read-only (SPEC 3.4, "Archived projects"): nothing is claimed, saved,
+extended, released or submitted in it. Archiving ends the claims that are open at that moment.
 """
 
 from dataclasses import dataclass
@@ -94,6 +97,12 @@ def _claim_once(db: Session, *, project: Project, reviewer_id: int, now: datetim
     return take(wait=False) or take(wait=True) or take(wait=True, include_skipped=True)
 
 
+def _not_active() -> ApiError:
+    return ApiError.conflict(
+        "project_not_active", "Items can only be claimed in an active project."
+    )
+
+
 def claim(
     db: Session, *, project: Project, reviewer_id: int, now: datetime
 ) -> AssignmentView | None:
@@ -102,9 +111,7 @@ def claim(
     Idempotent: a reviewer who already holds a claim in the project gets that one back.
     """
     if project.status != "active":
-        raise ApiError.conflict(
-            "project_not_active", "Items can only be claimed in an active project."
-        )
+        raise _not_active()
 
     for attempt in range(1, _CLAIM_ATTEMPTS + 1):
         try:
@@ -114,11 +121,19 @@ def claim(
             # ends in ROLLBACK, and the driver forgets its prepared statements on every
             # ROLLBACK: each later statement on the connection would be parsed and planned
             # again (measured with scripts/bench.py, see docs/backend.md).
-            view = (
+            owned = (
                 None
                 if assignment_id is None
-                else _view(db, _owned(db, assignment_id=assignment_id, reviewer_id=reviewer_id))
+                else _owned(db, assignment_id=assignment_id, reviewer_id=reviewer_id)
             )
+            # The project may have been archived since this request read it. Inserting the
+            # assignment waited for the archiving transaction (the foreign key takes a share
+            # lock on the project row, archiving an exclusive one), and ``_owned`` has just
+            # read the row again: a claim never outlives the moment the project is archived.
+            if owned is not None and owned.project.status != "active":
+                db.rollback()
+                raise _not_active()
+            view = None if owned is None else _view(db, owned)
             db.commit()
             break
         except IntegrityError as exc:
@@ -139,12 +154,23 @@ def get_assignment(db: Session, *, assignment_id: int, reviewer_id: int) -> Assi
 def _open(db: Session, *, assignment_id: int, reviewer_id: int, now: datetime) -> Owned:
     """The caller's assignment, locked, if it can still be worked on; otherwise 409.
 
+    Checked in this order: the project is archived (``project_archived``), the lease has passed
+    (``lease_expired``), the assignment is closed (``assignment_closed``).
+
     A lease that has passed is final even while the row still says 'claimed' (nobody has claimed
     in the project since): the slot may be handed to someone else at any moment, so nothing
     brings the lease back, not even a heartbeat.
     """
     owned = _owned(db, assignment_id=assignment_id, reviewer_id=reviewer_id, lock=True)
     assignment = owned.assignment
+    if owned.project.status == "archived":
+        # Said before anything about the lease: archiving ended the claim, and "claim again"
+        # would be the wrong advice.
+        db.rollback()
+        raise ApiError.conflict(
+            "project_archived",
+            "This project is archived. Reviews in it can no longer be changed or submitted.",
+        )
     lapsed = assignment.status == "claimed" and assignment.lease_expires_at < now
     if assignment.status == "expired" or lapsed:
         db.rollback()

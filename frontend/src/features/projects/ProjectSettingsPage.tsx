@@ -81,6 +81,9 @@ function SettingsForm() {
   const update = useUpdateProject(project.id);
   const showToast = useToast();
   const isDraft = project.status === 'draft';
+  // An archived project is read-only (the API answers 409 project_archived): the settings are
+  // shown as they were, and nothing here can be changed or sent.
+  const isArchived = project.status === 'archived';
 
   const {
     register,
@@ -94,6 +97,7 @@ function SettingsForm() {
 
   function onValid({ reviews_per_item, ...rest }: SettingsForm) {
     // The API rejects `reviews_per_item` once the project has left draft, so it is not sent then.
+    if (isArchived) return;
     update.mutate(isDraft ? { ...rest, reviews_per_item } : rest, {
       onSuccess: (saved) => {
         reset(toForm(saved));
@@ -126,10 +130,12 @@ function SettingsForm() {
         error={errors.name?.message}
         required
       >
-        {(control) => <TextInput {...control} autoComplete="off" {...register('name')} />}
+        {(control) => (
+          <TextInput {...control} autoComplete="off" disabled={isArchived} {...register('name')} />
+        )}
       </Field>
       <Field label="Description" error={errors.description?.message}>
-        {(control) => <TextArea {...control} {...register('description')} />}
+        {(control) => <TextArea {...control} disabled={isArchived} {...register('description')} />}
       </Field>
 
       <div className={styles.row}>
@@ -168,6 +174,7 @@ function SettingsForm() {
               inputMode="numeric"
               min={5}
               max={240}
+              disabled={isArchived}
               {...register('lease_minutes', { valueAsNumber: true })}
             />
           )}
@@ -186,6 +193,7 @@ function SettingsForm() {
               min={0}
               max={1}
               step={0.05}
+              disabled={isArchived}
               {...register('adjudication_threshold', { valueAsNumber: true })}
             />
           )}
@@ -194,14 +202,17 @@ function SettingsForm() {
 
       <Checkbox
         label="Hide model labels from reviewers (blind review)"
+        disabled={isArchived}
         {...register('blind_model_labels')}
       />
 
-      <div>
-        <Button type="submit" variant="primary" loading={update.isPending}>
-          Save settings
-        </Button>
-      </div>
+      {!isArchived && (
+        <div>
+          <Button type="submit" variant="primary" loading={update.isPending}>
+            Save settings
+          </Button>
+        </div>
+      )}
     </form>
   );
 }
@@ -214,7 +225,12 @@ function ArchiveSection() {
 
   if (project.status === 'draft') return null;
   if (project.status === 'archived') {
-    return <Alert tone="info">This project is archived. Items can no longer be claimed.</Alert>;
+    return (
+      <Alert tone="info">
+        This project is archived and read-only. Its settings, rubric, items and reviews can no
+        longer be changed; who has access still can, under Members.
+      </Alert>
+    );
   }
 
   function close() {
@@ -227,7 +243,9 @@ function ArchiveSection() {
       <div>
         <h3 className={styles.subheading}>Archive project</h3>
         <p className={styles.muted}>
-          Stops all reviewing: nobody can claim an item any more. Results stay available.
+          Makes the project read-only. Reviewing stops: nobody can claim an item any more, and
+          reviews that are in progress end unsubmitted. Results stay available. This cannot be
+          undone.
         </p>
       </div>
       <Button variant="danger" onClick={() => setConfirming(true)}>
