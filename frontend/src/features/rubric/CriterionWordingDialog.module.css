@@ -1,0 +1,16 @@
+.form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.lead {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: flex-end;
+}

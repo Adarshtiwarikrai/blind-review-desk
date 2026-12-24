@@ -114,10 +114,7 @@ describe('the mock API and docs/openapi.json', () => {
   it('mocks every endpoint the backend serves, bar the ones no screen uses yet', () => {
     // Each of these has a screen assigned in docs/SPEC.md (Milestone 1, scope decision); the
     // handler is written with it. An endpoint missing from both lists fails here.
-    const notMockedYet = [
-      'PATCH /api/v1/projects/{pid}/criteria/{cid}',
-      'GET /api/v1/projects/{pid}/items/{iid}',
-    ];
+    const notMockedYet = ['GET /api/v1/projects/{pid}/items/{iid}'];
     expect(
       documentedOperations()
         .filter((operation) => !mocked.includes(operation))

@@ -1,13 +1,16 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useCriteria } from '../../api/hooks/criteria';
+import type { Criterion } from '../../api/types';
 import { Alert } from '../../components/Alert';
 import { ErrorState } from '../../components/ErrorState';
 import { LoadingState } from '../../components/LoadingState';
 import { PageHeading } from '../../components/PageHeading';
+import { useToast } from '../../components/Toast';
 import { useCurrentUser } from '../auth/CurrentUser';
 import { canManage } from '../projects/access';
 import { useProjectContext } from '../projects/ProjectLayout';
+import { CriterionWordingDialog } from './CriterionWordingDialog';
 import { RubricEditor } from './RubricEditor';
 import styles from './RubricPage.module.css';
 import { RubricView } from './RubricView';
@@ -18,7 +21,11 @@ export function RubricPage() {
   const criteria = useCriteria(project.id);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const isDraft = project.status === 'draft';
-  const editable = isDraft && canManage(project, user);
+  const manages = canManage(project, user);
+  const editable = isDraft && manages;
+  // Once published only the wording of a criterion can still be corrected, by an owner.
+  const [rewording, setRewording] = useState<Criterion | null>(null);
+  const showToast = useToast();
 
   // Publishing replaces the editor, and the button that had focus, with the read-only view.
   const wasDraft = useRef(isDraft);
@@ -53,9 +60,28 @@ export function RubricPage() {
           <Alert tone="info">
             {isDraft
               ? 'Only owners of this project can edit the rubric.'
-              : 'The rubric was frozen when the project was published. It can no longer be changed.'}
+              : manages
+                ? 'The rubric was frozen when the project was published. Scales, keys and weights can no longer be changed; the wording of a criterion still can.'
+                : 'The rubric was frozen when the project was published. It can no longer be changed.'}
           </Alert>
-          <RubricView criteria={criteria.data} />
+          <RubricView
+            criteria={criteria.data}
+            onEditWording={!isDraft && manages ? setRewording : undefined}
+          />
+          <CriterionWordingDialog
+            projectId={project.id}
+            criterion={rewording}
+            onClose={() => setRewording(null)}
+            onSaved={(saved, changed) => {
+              setRewording(null);
+              showToast({
+                tone: 'success',
+                message: changed
+                  ? `Wording of “${saved.title}” saved.`
+                  : 'Nothing to save: the wording was not changed.',
+              });
+            }}
+          />
         </>
       )}
     </section>

@@ -33,3 +33,22 @@ export function useReplaceCriteria(projectId: number) {
     onSuccess: (saved) => queryClient.setQueryData(criteriaKeys.list(projectId), saved),
   });
 }
+
+/** Body of `PATCH /projects/{pid}/criteria/{cid}` (`CriterionUpdate`): only what changes. */
+export type CriterionWording = Partial<Pick<Criterion, 'title' | 'description'>>;
+
+/**
+ * Correct the wording of one criterion. Unlike the rest of the rubric this stays possible after
+ * publishing: a title or a description does not change what a score means.
+ */
+export function useUpdateCriterionWording(projectId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ criterionId, wording }: { criterionId: number; wording: CriterionWording }) =>
+      api.patch<Criterion>(`/projects/${projectId}/criteria/${criterionId}`, wording),
+    onSuccess: (saved) =>
+      queryClient.setQueryData<Criterion[]>(criteriaKeys.list(projectId), (criteria) =>
+        criteria?.map((criterion) => (criterion.id === saved.id ? saved : criterion)),
+      ),
+  });
+}
