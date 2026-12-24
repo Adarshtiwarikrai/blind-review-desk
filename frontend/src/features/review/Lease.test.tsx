@@ -2,7 +2,10 @@ import { screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { db } from '../../mocks/fixtures/db';
+import { toAssignment } from '../../mocks/handlers/assignments';
 import { server } from '../../mocks/server';
+import { allowOffContractAnswers } from '../../test/contract';
 import { recordRequests } from './testing/requests';
 import {
   advance,
@@ -89,6 +92,9 @@ describe('lease countdown', () => {
   });
 
   it('works the new end of the lease out itself when the heartbeat answer does not give it', async () => {
+    // The backend answers a heartbeat with the whole assignment. This is about a client that
+    // does not fall over when something in between strips the body.
+    allowOffContractAnswers();
     server.use(
       http.post(
         '*/api/v1/assignments/:aid/heartbeat',
@@ -193,9 +199,13 @@ describe('lease end', () => {
 
   it('keeps the item when the API says the lease still runs (the clocks disagree)', async () => {
     server.use(
-      http.post('*/api/v1/assignments/:aid/heartbeat', () =>
-        HttpResponse.json({ lease_expires_at: '2026-03-02T10:15:00Z' }),
-      ),
+      // The whole assignment, as the backend answers, with a lease that still runs by its clock.
+      http.post('*/api/v1/assignments/:aid/heartbeat', ({ params }) => {
+        const held = db.assignments.find((assignment) => assignment.id === Number(params.aid));
+        if (!held) return new HttpResponse(null, { status: 500 });
+        held.lease_expires_at = '2026-03-02T10:15:00Z';
+        return HttpResponse.json(toAssignment(held));
+      }),
     );
     await openWorkspace();
     setVisibility('hidden');
