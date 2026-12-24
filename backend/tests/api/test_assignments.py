@@ -38,6 +38,7 @@ ASSIGNMENT_KEYS = {
     "project_id",
     "status",
     "lease_expires_at",
+    "lease_seconds_remaining",
     "claimed_at",
     "submitted_at",
     "item",
@@ -758,7 +759,7 @@ class TestReadAssignment:
 
         # Nobody has claimed since, so the row still says 'claimed'; the lease tells the truth.
         assert response.status_code == 200
-        assert response.json() == body
+        assert response.json() == body | {"lease_seconds_remaining": 0}
 
     def test_reading_costs_the_same_whatever_the_size_of_the_rubric(
         self,

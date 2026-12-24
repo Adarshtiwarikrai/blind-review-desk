@@ -1,9 +1,11 @@
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
 
 from app.deps import Clock, DbSession, PathId, Reviewer, SignedIn
 from app.errors import error_responses
+from app.models import Assignment
 from app.pagination import Page, PageParams, page_params
 from app.repos.assignments import HistoryRow
 from app.schemas.assignments import AssignmentOut, DraftIn, ReviewSummary, SubmitIn
@@ -15,7 +17,14 @@ project_router = APIRouter(prefix="/projects/{pid}/assignments", tags=["assignme
 router = APIRouter(prefix="/assignments", tags=["assignments"])
 
 
-def _to_out(view: AssignmentView) -> AssignmentOut:
+def _seconds_remaining(assignment: Assignment, now: datetime) -> int:
+    if assignment.status != "claimed":
+        return 0
+    # Rounded down: a client that trusts this never believes it has longer than it has.
+    return max(0, int((assignment.lease_expires_at - now).total_seconds()))
+
+
+def _to_out(view: AssignmentView, now: datetime) -> AssignmentOut:
     assignment, item = view.assignment, view.item
     return AssignmentOut.model_validate(
         {
@@ -23,6 +32,7 @@ def _to_out(view: AssignmentView) -> AssignmentOut:
             "project_id": assignment.project_id,
             "status": assignment.status,
             "lease_expires_at": assignment.lease_expires_at,
+            "lease_seconds_remaining": _seconds_remaining(assignment, now),
             "claimed_at": assignment.claimed_at,
             "submitted_at": assignment.submitted_at,
             "item": {
@@ -57,7 +67,7 @@ def claim(access: Reviewer, db: DbSession, clock: Clock) -> AssignmentOut | Resp
     view = assignments_service.claim(
         db, project=access.project, reviewer_id=access.user.id, now=clock
     )
-    return Response(status_code=204) if view is None else _to_out(view)
+    return Response(status_code=204) if view is None else _to_out(view, clock)
 
 
 def _to_summary(row: HistoryRow) -> ReviewSummary:
@@ -90,8 +100,10 @@ def list_mine(
     summary="One of the caller's assignments with its item, the rubric and the draft",
     responses=error_responses(401, 403, 404, 422),
 )
-def get_assignment(aid: PathId, user: SignedIn, db: DbSession) -> AssignmentOut:
-    return _to_out(assignments_service.get_assignment(db, assignment_id=aid, reviewer_id=user.id))
+def get_assignment(aid: PathId, user: SignedIn, db: DbSession, clock: Clock) -> AssignmentOut:
+    return _to_out(
+        assignments_service.get_assignment(db, assignment_id=aid, reviewer_id=user.id), clock
+    )
 
 
 @router.put(
@@ -106,7 +118,8 @@ def save_draft(
     return _to_out(
         assignments_service.save_draft(
             db, assignment_id=aid, reviewer_id=user.id, draft=body, now=clock
-        )
+        ),
+        clock,
     )
 
 
@@ -118,7 +131,8 @@ def save_draft(
 )
 def heartbeat(aid: PathId, user: SignedIn, db: DbSession, clock: Clock) -> AssignmentOut:
     return _to_out(
-        assignments_service.heartbeat(db, assignment_id=aid, reviewer_id=user.id, now=clock)
+        assignments_service.heartbeat(db, assignment_id=aid, reviewer_id=user.id, now=clock),
+        clock,
     )
 
 
@@ -144,5 +158,6 @@ def submit(
     return _to_out(
         assignments_service.submit(
             db, assignment_id=aid, reviewer_id=user.id, review=body, now=clock
-        )
+        ),
+        clock,
     )

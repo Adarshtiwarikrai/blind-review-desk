@@ -80,6 +80,10 @@
             "title": "Lease Expires At",
             "type": "string"
           },
+          "lease_seconds_remaining": {
+            "title": "Lease Seconds Remaining",
+            "type": "integer"
+          },
           "project_id": {
             "title": "Project Id",
             "type": "integer"
@@ -116,6 +120,7 @@
           "project_id",
           "status",
           "lease_expires_at",
+          "lease_seconds_remaining",
           "claimed_at",
           "submitted_at",
           "item",

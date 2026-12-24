@@ -129,6 +129,10 @@ export function toAssignment(assignment: MockAssignment): Assignment {
     project_id: assignment.project_id,
     status: assignment.status,
     lease_expires_at: assignment.lease_expires_at,
+    lease_seconds_remaining:
+      assignment.status === 'claimed'
+        ? Math.max(0, Math.floor((Date.parse(assignment.lease_expires_at) - Date.now()) / 1000))
+        : 0,
     claimed_at: assignment.claimed_at,
     submitted_at: assignment.submitted_at,
     item: {
