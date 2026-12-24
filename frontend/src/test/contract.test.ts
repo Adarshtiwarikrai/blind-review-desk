@@ -88,26 +88,14 @@ describe('the mock API and docs/openapi.json', () => {
   });
   const mocked = mockedHandlers.map(({ operation }) => operation);
 
-  it('mocks only endpoints the backend serves, bar those still to be documented', () => {
-    // The Milestone 2 review endpoints are in docs/SPEC.md section 3.4 and reach the document
-    // when the backend branch is merged. Until then nothing validates the answers of these
-    // handlers; from the moment the document names one of them the guard checks every mocked
-    // answer of it. A handler outside the document and outside this list fails here.
-    const mayBeUndocumented = [
-      'GET /api/v1/projects/:pid/queue/summary',
-      'POST /api/v1/projects/:pid/assignments/claim',
-      'GET /api/v1/projects/:pid/assignments/mine',
-      'GET /api/v1/assignments/:aid',
-      'PUT /api/v1/assignments/:aid/draft',
-      'POST /api/v1/assignments/:aid/heartbeat',
-      'POST /api/v1/assignments/:aid/release',
-      'POST /api/v1/assignments/:aid/submit',
-    ];
+  it('mocks only endpoints the backend serves', () => {
+    // A handler for a route the document does not name is a route the backend does not have:
+    // nothing would validate its answers. Since Milestone 2 the review routes are documented
+    // too, so there is no exception left.
     expect(
       mockedHandlers
         .filter(({ operation }) => !documentedOperations().includes(operation))
-        .map(({ route }) => route)
-        .filter((route) => !mayBeUndocumented.includes(route)),
+        .map(({ route }) => route),
     ).toEqual([]);
   });
 
