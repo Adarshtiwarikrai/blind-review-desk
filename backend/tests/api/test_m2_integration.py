@@ -576,11 +576,6 @@ class TestDefects:
 
         assert following["item"]["id"] != skipped["item"]["id"]
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="M2-D6: the 2000-character limit of a rationale is applied before trimming, "
-        "although SPEC 3.5.2 limits the trimmed text.",
-    )
     def test_the_rationale_limit_applies_to_the_trimmed_text(
         self, as_user: ClientFactory, rita: User, project: Project
     ) -> None:
@@ -590,6 +585,12 @@ class TestDefects:
         for score in scores.values():
             score["rationale"] = "  " + "x" * 2000 + "\n"
 
-        response = client.post(assignment_url(held["id"], "submit"), json={"scores": scores})
+        response = client.post(
+            assignment_url(held["id"], "submit"),
+            json={"scores": scores, "comment": "  " + "c" * 4000 + " \n"},
+        )
 
         assert response.status_code == 200
+        body = response.json()
+        assert body["draft"]["comment"] == "c" * 4000
+        assert {score["rationale"] for score in body["draft"]["scores"].values()} == {"x" * 2000}

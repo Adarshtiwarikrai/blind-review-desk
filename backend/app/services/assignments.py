@@ -221,7 +221,7 @@ def _submit_problems(review: SubmitIn, criteria: list[Criterion]) -> list[ErrorD
             continue
         if not criterion.scale_min <= score.value <= criterion.scale_max:
             problems.append(ErrorDetail(field=f"scores.{ref}.value", issue=_off_scale(criterion)))
-        if criterion.rationale_required and not score.rationale.strip():
+        if criterion.rationale_required and not score.rationale:
             problems.append(ErrorDetail(field=f"scores.{ref}.rationale", issue="is required"))
     known = {str(criterion.id) for criterion in criteria}
     problems += [
@@ -294,7 +294,7 @@ def submit(
     scores = {
         str(criterion.id): {
             "value": review.scores[str(criterion.id)].value,
-            "rationale": review.scores[str(criterion.id)].rationale.strip(),
+            "rationale": review.scores[str(criterion.id)].rationale,
         }
         for criterion in criteria
     }

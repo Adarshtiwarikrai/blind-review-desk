@@ -92,3 +92,8 @@ class ResponseModel(BaseModel):
 def no_nul_text(*, min_length: int = 0, max_length: int) -> StringConstraints:
     """Constraints for multi-line free text."""
     return StringConstraints(min_length=min_length, max_length=max_length, pattern=_NO_NUL)
+
+
+def trimmed_text(*, max_length: int) -> StringConstraints:
+    """Free text that is stored without surrounding whitespace: trimmed first, then measured."""
+    return StringConstraints(strip_whitespace=True, max_length=max_length, pattern=_NO_NUL)

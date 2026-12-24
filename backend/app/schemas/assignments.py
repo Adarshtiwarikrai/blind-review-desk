@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StrictInt
 
-from app.schemas.base import RequestModel, no_nul_text
+from app.schemas.base import RequestModel, no_nul_text, trimmed_text
 from app.schemas.criteria import MAX_CRITERIA, CriterionOut
 
 AssignmentStatus = Literal["claimed", "submitted", "released", "expired"]
@@ -13,8 +13,12 @@ AssignmentStatus = Literal["claimed", "submitted", "released", "expired"]
 MAX_RATIONALE_LENGTH = 2000
 MAX_COMMENT_LENGTH = 4000
 
+# A draft is stored as typed; a submitted review is trimmed first, then measured and stored
+# (docs/SPEC.md section 3.5.2).
 Rationale = Annotated[str, no_nul_text(max_length=MAX_RATIONALE_LENGTH)]
 Comment = Annotated[str, no_nul_text(max_length=MAX_COMMENT_LENGTH)]
+TrimmedRationale = Annotated[str, trimmed_text(max_length=MAX_RATIONALE_LENGTH)]
+TrimmedComment = Annotated[str, trimmed_text(max_length=MAX_COMMENT_LENGTH)]
 
 
 class DraftScoreIn(RequestModel):
@@ -35,14 +39,14 @@ class DraftIn(RequestModel):
 
 class SubmitScoreIn(RequestModel):
     value: StrictInt
-    rationale: Rationale = ""
+    rationale: TrimmedRationale = ""
 
 
 class SubmitIn(RequestModel):
     """The finished review: a value for every criterion of the rubric (section 3.5.2)."""
 
     scores: dict[str, SubmitScoreIn] = Field(max_length=MAX_CRITERIA)
-    comment: Comment = ""
+    comment: TrimmedComment = ""
 
 
 class DraftScoreOut(BaseModel):
