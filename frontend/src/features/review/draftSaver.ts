@@ -1,5 +1,5 @@
-import type { DraftInput } from '../../api/hooks/assignments';
 import { isApiError, type ApiError } from '../../api/errors';
+import type { DraftInput } from '../../api/types';
 
 /** Quiet time after the last edit before the draft is sent. */
 export const AUTOSAVE_DEBOUNCE_MS = 800;

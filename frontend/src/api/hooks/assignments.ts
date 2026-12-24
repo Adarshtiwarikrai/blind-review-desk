@@ -1,52 +1,9 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '../client';
-import type { Assignment, DraftScore, Page } from '../types';
+import type { Assignment, DraftInput, Page, ReviewSummary, SubmitInput } from '../types';
 import { projectKeys } from './projects';
 import { queueKeys } from './queue';
-
-// --- Pending contract shapes (frontend-owned until the principal moves them) -------------------
-//
-// The assignment endpoints are named in docs/SPEC.md section 3.4, but they are not in
-// docs/openapi.json yet, so the guard in src/test/contract.ts cannot check the mock against
-// them, and src/api/types.ts (the shared contract, changed only by the principal) holds only
-// `Assignment` and `DraftScore`. Everything below that the spec does not spell out is an
-// assumption; the full list is in docs/frontend.md, "Assumptions about the review API".
-
-/** Body of `PUT /assignments/{aid}/draft`. The client always sends every criterion. */
-export interface DraftInput {
-  scores: Record<string, DraftScore>;
-  comment: string;
-}
-
-/**
- * Body of `POST /assignments/{aid}/submit`. Assumed to carry the scores themselves, in the
- * shape of the draft, with every value set.
- */
-export interface SubmitInput {
-  scores: Record<string, { value: number; rationale: string }>;
-  comment: string;
-}
-
-/**
- * A row of `GET /projects/{pid}/assignments/mine` (`Page<ReviewSummary>`). The spec does not
- * give the row; this is the part of an `Assignment` the history list reads, so a backend that
- * answers whole assignments satisfies it too.
- */
-export interface ReviewSummary {
-  id: number;
-  item: { id: number; external_id: string };
-  submitted_at: string;
-}
-
-/**
- * What the client reads from the answer of `POST /assignments/{aid}/heartbeat`. Optional on
- * purpose: when the answer has no body (or no such field) the client works the new end of the
- * lease out from the project's `lease_minutes`.
- */
-export interface LeaseExtension {
-  lease_expires_at?: string;
-}
 
 /** 409 codes of the assignment endpoints (spec sections 3.4 and 3.5.1). */
 export const LEASE_EXPIRED = 'lease_expired';
@@ -120,15 +77,16 @@ export function useAssignment(assignmentId: number) {
 export function useSaveDraft() {
   return useMutation({
     mutationFn: ({ assignmentId, draft }: { assignmentId: number; draft: DraftInput }) =>
-      api.put<unknown>(`/assignments/${assignmentId}/draft`, draft),
+      api.put<Assignment>(`/assignments/${assignmentId}/draft`, draft),
   });
 }
 
-/** Extends the lease; answers when it now ends, if the API says. */
+/** Extends the lease; the answer is the assignment with its new `lease_expires_at`. */
 export function useHeartbeat() {
   return useMutation({
-    mutationFn: async (assignmentId: number): Promise<LeaseExtension> =>
-      (await api.post<LeaseExtension | undefined>(`/assignments/${assignmentId}/heartbeat`)) ?? {},
+    // `undefined` only when something between the browser and the API strips the body.
+    mutationFn: (assignmentId: number) =>
+      api.post<Assignment | undefined>(`/assignments/${assignmentId}/heartbeat`),
   });
 }
 
@@ -155,7 +113,7 @@ export function useReleaseAssignment(projectId: number) {
 export function useSubmitAssignment(projectId: number) {
   return useMutation({
     mutationFn: ({ assignmentId, input }: { assignmentId: number; input: SubmitInput }) =>
-      api.post<unknown>(`/assignments/${assignmentId}/submit`, input),
+      api.post<Assignment>(`/assignments/${assignmentId}/submit`, input),
     onSuccess: useReviewEnded(projectId),
   });
 }

@@ -1,17 +1,15 @@
 /**
- * Mock of the Milestone 2 assignment endpoints (docs/SPEC.md sections 3.4, 3.5.1 and 3.5.2).
+ * Mock of the Milestone 2 assignment endpoints (docs/SPEC.md sections 3.4.2, 3.5.1 and 3.5.2).
  *
- * These are not in docs/openapi.json yet, so nothing checks the answers below against the real
- * backend; the shapes are the ones marked "pending contract" in src/api/hooks/assignments.ts, and
- * every assumption is listed in docs/frontend.md ("Assumptions about the review API").
+ * Every answer below is validated against docs/openapi.json by the tests (`src/test/contract.ts`),
+ * and `src/mocks/reviewParity.test.ts` pins the behaviour the document cannot express.
  *
  * Time is `Date.now()`, so a test that fakes the clock can let a lease run out, and
  * `setMockLeaseSeconds` (or `?mock_lease_seconds=` in the browser) makes leases short.
  */
 import { http, HttpResponse } from 'msw';
 
-import type { ReviewSummary } from '../../api/hooks/assignments';
-import type { ApiErrorDetail, Assignment, DraftScore } from '../../api/types';
+import type { ApiErrorDetail, Assignment, DraftScore, ReviewSummary } from '../../api/types';
 import type { MockAssignment } from '../fixtures/assignments';
 import type { MockCriterion } from '../fixtures/criteria';
 import { db, nextId } from '../fixtures/db';

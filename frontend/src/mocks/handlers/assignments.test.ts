@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
 import { ApiError } from '../../api/errors';
 import { claimAssignment, fetchAssignment } from '../../api/hooks/assignments';
-import type { QueueSummary } from '../../api/hooks/queue';
+import type { QueueSummary } from '../../api/types';
 import type { Assignment } from '../../api/types';
 import { db, setMockLeaseSeconds, signInAs } from '../fixtures/db';
 import { MODEL_LABELS } from '../fixtures/items';

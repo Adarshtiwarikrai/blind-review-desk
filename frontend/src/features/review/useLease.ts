@@ -69,7 +69,7 @@ export function useLease({ assignment, leaseMinutes, paused, onRefused }: LeaseO
       setLease({
         assignmentId,
         expiresAt:
-          parseTime(answer.lease_expires_at) ?? Date.now() + latest.current.leaseMinutes * 60_000,
+          parseTime(answer?.lease_expires_at) ?? Date.now() + latest.current.leaseMinutes * 60_000,
       });
       return 'extended';
     } catch (error) {

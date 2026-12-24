@@ -1,5 +1,11 @@
-import type { DraftInput, SubmitInput } from '../../api/hooks/assignments';
-import type { ApiErrorDetail, Assignment, Criterion, DraftScore } from '../../api/types';
+import type {
+  ApiErrorDetail,
+  Assignment,
+  Criterion,
+  DraftInput,
+  DraftScore,
+  SubmitInput,
+} from '../../api/types';
 
 /** What the reviewer has entered for one item: a score per criterion and an overall comment. */
 export interface ReviewDraft {
