@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 
-import { useMyReviews, type ReviewSummary } from '../../api/hooks/assignments';
-import type { Project } from '../../api/types';
+import { useMyReviews } from '../../api/hooks/assignments';
+import type { Project, ReviewSummary } from '../../api/types';
 import { ErrorState } from '../../components/ErrorState';
 import { formatDateTime } from '../../components/format';
 import { LoadingState } from '../../components/LoadingState';

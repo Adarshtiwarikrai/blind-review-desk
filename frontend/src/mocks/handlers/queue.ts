@@ -1,11 +1,10 @@
 import { http, HttpResponse } from 'msw';
 
-import type { QueueSummary } from '../../api/hooks/queue';
+import type { QueueSummary } from '../../api/types';
 import { db } from '../fixtures/db';
 import { claimableItems, reclaimExpiredLeases } from './assignments';
 import { projectAccess } from './support';
 
-/** Not in docs/openapi.json yet: see the note at the top of `./assignments.ts`. */
 export const queueHandlers = [
   http.get('*/api/v1/projects/:pid/queue/summary', ({ request, params }) => {
     const access = projectAccess(request, params.pid, ['reviewer']);

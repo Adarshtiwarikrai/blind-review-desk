@@ -317,7 +317,7 @@ a PATCH with no field at all is 422. A body that is not valid JSON is 400 `malfo
 - 400 `invalid_encoding`: the file is not UTF-8. 409 `project_archived`: imports into an archived project.
   409 `import_conflict`: another import stored one of the same external ids concurrently; nothing stored, retry.
 
-**Error codes** (complete for Milestone 1; a new code is a contract change):
+**Error codes** (complete for Milestone 1; a new code is a contract change; Milestone 2 adds the ones in 3.4.2):
 
 | Status | Codes |
 |---|---|
@@ -377,6 +377,64 @@ interface ItemDetail extends Omit<ItemSummary, 'prompt_preview'> { prompt: strin
 
 `prompt_preview` is the first 200 characters of the prompt.
 
+#### 3.4.2 Contract details settled at the Milestone 2 review
+
+Section 3.4 named the review endpoints and left their bodies, answers and error cases open. They are part of the
+contract now, under the same rule as 3.4.1: the backend, `frontend/src/api/types.ts` and the MSW mocks agree with this
+section, and `docs/openapi.json` is its machine-readable form (every mocked answer of every review route is validated
+against it).
+
+**Who may call what.** `queue/summary`, `assignments/claim` and `assignments/mine` are for the project's reviewers:
+owner and adjudicator 403, non-member 404. An admin who is not a reviewer of the project may read the summary and the
+history and gets 403 on claim. The `/assignments/{aid}` routes are for the assignee alone: anybody else's assignment is
+404, like an id that does not exist. An assignee who has left the project gets 404 on all of them; one who is still a
+member but no longer a reviewer gets 403.
+
+**Answers.**
+
+| Call | Answer |
+|---|---|
+| `GET /projects/{pid}/queue/summary` | 200 `QueueSummary`. Read-only: it never closes a lease, it looks through lapsed ones, so the numbers are what the next claim would do. Outside an active project `available_to_me` is 0 |
+| `POST /projects/{pid}/assignments/claim` | 200 `Assignment`, or 204 without a body when nothing is claimable by the caller. A caller who holds a claim in the project gets that one back (the lease is not extended). 409 `project_not_active` outside an active project; 409 `claim_conflict` when the same reviewer claims twice at the same instant and the retry loses again |
+| `GET /projects/{pid}/assignments/mine` | 200 `Page<ReviewSummary>`: submitted reviews only, newest first (`submitted_at DESC, id DESC`), default page 25. No model label, blind or not |
+| `GET /assignments/{aid}` | 200 `Assignment` in every status and after the lease has passed, so a draft can always be shown. After submit the stored scores are in `draft` |
+| `PUT /assignments/{aid}/draft` | 200 `Assignment`. Body `DraftInput`; every part is optional (`{}` clears the draft) and each PUT replaces the whole stored draft. Saving does **not** extend the lease |
+| `POST /assignments/{aid}/heartbeat` | 200 `Assignment` with the lease moved to now + the project's current `lease_minutes`. No body. Never revives a lease that has passed |
+| `POST /assignments/{aid}/release` | 204. No body |
+| `POST /assignments/{aid}/submit` | 200 `Assignment` (`status: "submitted"`). Body `SubmitInput` |
+
+**Order of checks** on draft, heartbeat, release and submit: the shape of the body (422; 400 when it is not JSON), then
+the assignment and the caller's membership (404, 403), then the lease (409
+`lease_expired` once `lease_expires_at < now`, whether or not the slot has been handed on; 409 `assignment_closed` for a
+submitted or released assignment), then the content against the rubric (422). A well-formed body on an expired lease is
+therefore 409, a malformed one 422.
+
+**Bodies.** Scores are keyed by criterion id as a string. A `value` is a JSON integer (`"3"`, `3.0` and `true` are 422).
+In a draft a value may be `null`, any subset of the criteria may be sent, and text is stored as typed. In a submit every
+criterion needs a value on its scale; rationales and the comment are trimmed first, then limited and stored. Limits:
+rationale 2000 characters, comment 4000, at most 50 scores. 422 `details[].field` is `scores.<criterion_id>.value`,
+`scores.<criterion_id>.rationale`, `scores.<key>` for a key that names no criterion of the rubric, or `comment`; one
+entry per problem, in rubric order, unknown keys last.
+
+**Lease time.** A lease is valid up to and including `lease_expires_at`, by the API's clock.
+
+**Error codes added in Milestone 2** (all 409): `claim_conflict`, `lease_expired`, `assignment_closed`.
+`project_not_active` is also the answer to a claim outside an active project.
+
+**Shapes** (in `frontend/src/api/types.ts`, beside `Assignment` of 3.4; they were declared beside the frontend hooks
+before):
+
+```ts
+interface QueueSummary { available_to_me: number; submitted_by_me: number; active_assignment_id: number | null }
+interface DraftInput { scores?: Record<string, { value?: number | null; rationale?: string }>; comment?: string }
+interface SubmitInput { scores: Record<string, { value: number; rationale?: string }>; comment?: string }
+interface ReviewSummary { id: number; item: { id: number; external_id: string }; submitted_at: string }
+```
+
+`draft.scores` of an answer holds exactly the criteria that were saved (possibly none), each as
+`{value: number | null, rationale: string}`. `available_to_me` counts every item a claim could hand the caller now, the
+item they are holding excluded.
+
 ### 3.5 Key algorithms
 
 #### 3.5.1 Claim: concurrent, overlap-aware assignment
@@ -416,7 +474,8 @@ Release (`/release`) sets status `released` and decrements `slots_taken`. Heartb
 #### 3.5.2 Submit, per-item disagreement, routing
 
 Validation at submit (422 with one `details` entry per problem): every criterion has an integer value within
-`scale_min..scale_max`; rationale is non-empty (trimmed, <= 2000 chars) where `rationale_required`; comment <= 4000 chars.
+`scale_min..scale_max`; rationale is non-empty where `rationale_required`; rationales (<= 2000 chars) and the comment
+(<= 4000 chars) are trimmed before they are measured and stored.
 
 In one transaction (item row locked `FOR UPDATE`): insert `scores` rows, mark the assignment `submitted`, set
 `duration_seconds = submitted_at - claimed_at`, increment `items.submitted_count` and `projects.stats_version`.

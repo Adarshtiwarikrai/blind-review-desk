@@ -1685,7 +1685,6 @@
           "comment": {
             "default": "",
             "maxLength": 4000,
-            "minLength": 0,
             "pattern": "^[^\\x00]*$",
             "title": "Comment",
             "type": "string"
@@ -1711,7 +1710,6 @@
           "rationale": {
             "default": "",
             "maxLength": 2000,
-            "minLength": 0,
             "pattern": "^[^\\x00]*$",
             "title": "Rationale",
             "type": "string"

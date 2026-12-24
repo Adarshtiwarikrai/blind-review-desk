@@ -1,5 +1,5 @@
 /**
- * The API contract shared by both tracks: docs/SPEC.md sections 3.4 and 3.4.1, verbatim.
+ * The API contract shared by both tracks: docs/SPEC.md sections 3.4, 3.4.1 and 3.4.2, verbatim.
  *
  * Mock handlers, fixtures, hooks and components all import from here, so a change to a shape is a
  * contract change and goes through the principal.
@@ -192,6 +192,43 @@ export interface Assignment {
   };
   criteria: Criterion[];
   draft: { scores: Record<string, DraftScore>; comment: string };
+}
+
+/** Answer of `GET /projects/{pid}/queue/summary`: what is waiting for the calling reviewer. */
+export interface QueueSummary {
+  /** Items a claim could hand the caller now; the one they are holding is not counted. */
+  available_to_me: number;
+  submitted_by_me: number;
+  /** The caller's claim in this project whose lease still runs, or `null`. */
+  active_assignment_id: number | null;
+}
+
+/**
+ * Body of `PUT /assignments/{aid}/draft`. Every part is optional and the stored draft is
+ * replaced as a whole; text is stored as typed.
+ */
+export interface DraftInput {
+  scores?: Record<string, { value?: number | null; rationale?: string }>;
+  comment?: string;
+}
+
+/**
+ * Body of `POST /assignments/{aid}/submit`: a value for every criterion of the rubric. The API
+ * trims rationales and the comment before it measures and stores them.
+ */
+export interface SubmitInput {
+  scores: Record<string, { value: number; rationale?: string }>;
+  comment?: string;
+}
+
+/**
+ * A row of `GET /projects/{pid}/assignments/mine`. `id` is the assignment: the whole review is
+ * read with `GET /assignments/{id}`.
+ */
+export interface ReviewSummary {
+  id: number;
+  item: { id: number; external_id: string };
+  submitted_at: string;
 }
 
 export interface AgreementStats {
