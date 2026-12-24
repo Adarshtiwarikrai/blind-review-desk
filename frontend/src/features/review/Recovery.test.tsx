@@ -247,8 +247,38 @@ describe('a lease that expired', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Notifications' })).toHaveTextContent(
-      'Your review of sum-0007 was already submitted.',
+      'Your review of sum-0007 had already been submitted from another tab or device. What was entered here was not used.',
     );
+  });
+
+  it('says so when the item was skipped from another tab, and leads on to the next item', async () => {
+    const { user } = await openWorkspace();
+    await user.keyboard(ENTRIES);
+    await advance(800);
+    await idle(requests);
+    // The same item, skipped from another tab.
+    currentAssignment().status = 'released';
+    const item = db.items.find(({ id }) => id === ITEM);
+    if (item) item.slots_taken -= 1;
+
+    await user.keyboard(SUBMIT);
+    const dialog = await settle(() =>
+      screen.getByRole('dialog', { name: 'This item was given back' }),
+    );
+
+    // Not "your time ran out": it did not.
+    expect(dialog).toHaveTextContent('Nothing you entered is lost.');
+    expect(dialog).toHaveTextContent('skipped from another tab or device');
+    await user.click(within(dialog).getByRole('button', { name: 'Next item' }));
+
+    // A skipped item is not handed straight back: the next one comes up, with the entries
+    // made for the other one shown beside it.
+    await settle(() =>
+      expect(screen.getByRole('heading', { level: 2, name: /^Item / })).not.toHaveTextContent(
+        'sum-0007',
+      ),
+    );
+    expect(screen.getByRole('region', { name: 'Your entries for item sum-0007' })).toBeVisible();
   });
 
   it('has no accessibility violations in the recovery dialog', async () => {

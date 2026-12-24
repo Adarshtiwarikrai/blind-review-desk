@@ -87,7 +87,9 @@ function ClaimedItem({ project }: { project: Project }) {
   function onAlreadySubmitted(submitted: Assignment) {
     showToast({
       tone: 'success',
-      message: `Your review of ${submitted.item.external_id} was already submitted.`,
+      // The review that counts is the one that went in first (another tab or device); what
+      // this page held was not sent, and the reviewer should know.
+      message: `Your review of ${submitted.item.external_id} had already been submitted from another tab or device. What was entered here was not used.`,
     });
     setRound((current) => current + 1);
     void queryClient.resetQueries({ queryKey: assignmentKeys.current(project.id) });

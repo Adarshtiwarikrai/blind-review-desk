@@ -114,6 +114,8 @@ export function Workspace({
   const [formError, setFormError] = useState<string | null>(null);
   // The lease on the item is over: nothing more can be saved to this assignment.
   const [leaseEnded, setLeaseEnded] = useState(false);
+  // ...because the item was released from somewhere else, not because time ran out.
+  const [releasedElsewhere, setReleasedElsewhere] = useState(false);
   // The reviewer may no longer work on the item at all, and claiming again would not help.
   const [gone, setGone] = useState<string | null>(null);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
@@ -142,23 +144,28 @@ export function Workspace({
     if (error && isFinalRefusal(error)) return onAssignmentGone(error);
     autosave.stop();
     writeBackup(storageKey, draftRef.current, false);
-    const explain = () => {
+    const explain = (released = false) => {
       if (finished.current) return;
       setHelpOpen(false);
       setConfirmingSkip(false);
+      setReleasedElsewhere(released);
       setLeaseEnded(true);
       setRecoveryOpen(true);
     };
     if (error?.code !== ASSIGNMENT_CLOSED) return explain();
-    // "Closed" does not say how. Expired (or given back) is the same story as a lease that ran
-    // out; submitted means this review went in from somewhere else and there is nothing to redo.
-    fetchAssignment(assignment.id).then((current) => {
-      if (current.status !== 'submitted') return explain();
-      if (finished.current) return;
-      finished.current = true;
-      clearBackup(storageKey);
-      onAlreadySubmitted(assignment);
-    }, explain);
+    // "Closed" does not say how. Given back from another tab is told as what it is, with the
+    // same way out as a lease that ran out; submitted means this review went in from somewhere
+    // else and there is nothing to redo.
+    fetchAssignment(assignment.id).then(
+      (current) => {
+        if (current.status !== 'submitted') return explain(current.status === 'released');
+        if (finished.current) return;
+        finished.current = true;
+        clearBackup(storageKey);
+        onAlreadySubmitted(assignment);
+      },
+      () => explain(),
+    );
   }
 
   /**
@@ -192,6 +199,7 @@ export function Workspace({
         // Another item, or none: the page replaces this workspace and shows the entries itself.
         if (!sameItem) return;
         setLeaseEnded(false);
+        setReleasedElsewhere(false);
         setRecoveryOpen(false);
         setFormError(null);
         // The entries on this page are the draft of the new assignment (`useDraftAutosave`
@@ -461,11 +469,14 @@ export function Workspace({
         {leaseEnded && gone === null && (
           <Alert tone="warning" className={styles.expired}>
             <span>
-              Your time on this item ran out. What you entered is kept, but it cannot be saved or
-              submitted until you claim the item again.
+              {releasedElsewhere
+                ? 'This item was given back from another tab or device.'
+                : 'Your time on this item ran out.'}{' '}
+              What you entered is kept, but it cannot be saved or submitted
+              {releasedElsewhere ? '.' : ' until you claim the item again.'}
             </span>
             <Button size="sm" loading={claim.pending} onClick={claimAgain}>
-              Claim again
+              {releasedElsewhere ? 'Next item' : 'Claim again'}
             </Button>
           </Alert>
         )}
@@ -562,6 +573,7 @@ export function Workspace({
       <ShortcutHelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
       <LeaseExpiredDialog
         open={recoveryOpen}
+        released={releasedElsewhere}
         claiming={claim.pending}
         error={claim.error}
         onClaimAgain={claimAgain}
