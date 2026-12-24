@@ -1,4 +1,5 @@
 import { isApiError, type ApiError } from '../../api/errors';
+import { isFinalRefusal } from '../../api/hooks/assignments';
 import type { DraftInput } from '../../api/types';
 
 /** Quiet time after the last edit before the draft is sent. */
@@ -10,9 +11,11 @@ export const AUTOSAVE_RETRY_MS = [2_000, 5_000, 10_000, 30_000] as const;
 /**
  * - `saved`: the API has everything.
  * - `saving`: an edit is waiting for the debounce, or its request is on the way.
- * - `offline`: the last attempt failed (network, 5xx); another one is scheduled.
+ * - `offline`: the last attempt failed (network, 5xx); another one is scheduled. Never shown
+ *   for an answer that says the assignment is not the reviewer's any more: that is `stopped`.
  * - `invalid`: the API refused the draft itself (422); the next edit tries again.
- * - `stopped`: saving is off (the lease ended, the session ended, or a submit is under way).
+ * - `stopped`: saving is off (the lease ended, the session ended, a submit is under way, or
+ *   the reviewer may no longer work on the assignment).
  */
 export type SaveState = 'saved' | 'saving' | 'offline' | 'invalid' | 'stopped';
 
@@ -24,7 +27,10 @@ interface DraftSaverOptions {
   onState: (state: SaveState) => void;
   /** The API has the latest draft. */
   onSaved: () => void;
-  /** 409: the assignment can no longer be saved to. 422: the draft itself was refused. */
+  /**
+   * 409: the assignment can no longer be saved to. 403 or 404: neither can anything else of
+   * the reviewer's in this project. 422: the draft itself was refused.
+   */
   onRefused: (error: ApiError) => void;
 }
 
@@ -175,11 +181,13 @@ export class DraftSaver {
     if (!this.attached || this.stopped) return;
 
     const status = isApiError(error) ? error.status : 0;
-    if (isApiError(error) && (status === 409 || status === 401)) {
-      // 409: the lease ended or the review is closed. 401: the session ended (the app is on its
-      // way to the login page). Either way another attempt would be refused as well.
+    if (isApiError(error) && (status === 409 || status === 401 || isFinalRefusal(error))) {
+      // 409: the lease ended, the review is closed or the project archived. 403, 404: the
+      // reviewer was taken off the project or is no longer a reviewer in it. 401: the session
+      // ended (the app is on its way to the login page). Another attempt would be refused as
+      // well, so none is made: retrying is for failures that can pass (QA defect M2-D4).
       this.stop();
-      if (status === 409) this.options.onRefused(error);
+      if (status !== 401) this.options.onRefused(error);
     } else if (isApiError(error) && status === 422) {
       this.emit('invalid');
       this.options.onRefused(error);
