@@ -126,6 +126,99 @@ call GET "/projects/$project_id" | grep -q '"item_counts":{"open":2,' \
   || fail "project does not count 2 open items: $(cat "$work/body")"
 pass "list items: pagination, filters and project counts"
 
+# --- Milestone 2: claim -> draft -> submit as two reviewers, and the item counts change ---------
+# The project above needs 2 reviews per item (the default). Two seeded reviewers are added to it,
+# each claims the best item (smoke-2, priority 5), saves a draft and submits the same scores, so
+# the item is resolved by consensus and the project's counts move from 2 open to 1 open.
+
+SMOKE_REVIEWERS="${SMOKE_REVIEWERS:-rita@kappa.test ravi@kappa.test}"
+owner_jar="$jar"
+
+for reviewer in $SMOKE_REVIEWERS; do
+  call POST "/projects/$project_id/members" --header 'Content-Type: application/json' \
+    --data "{\"email\":\"$reviewer\",\"role\":\"reviewer\"}" >/dev/null
+  expect_status 201 "add $reviewer as reviewer"
+done
+call POST "/projects/$project_id/assignments/claim" >/dev/null
+expect_status 403 "claim as the owner"
+pass "reviewers added; an owner is not handed items"
+
+for reviewer in $SMOKE_REVIEWERS; do
+  jar="$work/cookies-$reviewer"
+  call POST /auth/login --header 'Content-Type: application/json' \
+    --data "{\"email\":\"$reviewer\",\"password\":\"$SMOKE_PASSWORD\"}" >/dev/null
+  expect_status 200 "login as $reviewer"
+
+  call GET "/projects/$project_id/queue/summary" \
+    | grep -q '"available_to_me":2,"submitted_by_me":0,"active_assignment_id":null' \
+    || fail "queue summary of $reviewer before claiming: $(cat "$work/body")"
+
+  claimed="$(call POST "/projects/$project_id/assignments/claim")"
+  expect_status 200 "claim as $reviewer"
+  echo "$claimed" | grep -q '"external_id":"smoke-2"' \
+    || fail "$reviewer was not handed the item with the highest priority: $claimed"
+  echo "$claimed" | grep -q '"model_label":null' \
+    || fail "the model label is not hidden from $reviewer: $claimed"
+  echo "$claimed" | grep -q 'model-[ab]' && fail "a model label leaked to $reviewer: $claimed"
+  assignment_id="$(echo "$claimed" | sed -n 's/^{"id":\([0-9][0-9]*\),"project_id".*/\1/p')"
+  [ -n "$assignment_id" ] || fail "claim returned no assignment id: $claimed"
+  criteria_ids="$(echo "$claimed" | grep -o '{"id":[0-9]*,"position"' | grep -o '[0-9][0-9]*')"
+  accuracy_id="$(echo "$criteria_ids" | sed -n 1p)"
+  verdict_id="$(echo "$criteria_ids" | sed -n 2p)"
+  [ -n "$accuracy_id" ] && [ -n "$verdict_id" ] || fail "claim returned no rubric: $claimed"
+
+  call POST "/projects/$project_id/assignments/claim" | grep -q "^{\"id\":$assignment_id," \
+    || fail "a second claim did not return the same assignment: $(cat "$work/body")"
+
+  call PUT "/assignments/$assignment_id/draft" --header 'Content-Type: application/json' \
+    --data "{\"scores\":{\"$accuracy_id\":{\"value\":4,\"rationale\":\"\"},\"$verdict_id\":{\"value\":null,\"rationale\":\"\"}},\"comment\":\"\"}" \
+    | grep -q "\"$accuracy_id\":{\"value\":4," || fail "draft was not stored: $(cat "$work/body")"
+  expect_status 200 "save draft"
+  call POST "/assignments/$assignment_id/heartbeat" | grep -q '"lease_expires_at":"' \
+    || fail "heartbeat did not answer the lease: $(cat "$work/body")"
+  expect_status 200 "heartbeat"
+
+  call POST "/assignments/$assignment_id/submit" --header 'Content-Type: application/json' \
+    --data "{\"scores\":{\"$accuracy_id\":{\"value\":4,\"rationale\":\"\"}},\"comment\":\"\"}" \
+    | grep -q "\"field\":\"scores.$verdict_id.value\"" \
+    || fail "an incomplete submit was not refused on its field: $(cat "$work/body")"
+  expect_status 422 "incomplete submit"
+  review="{\"scores\":{\"$accuracy_id\":{\"value\":4,\"rationale\":\"\"},\"$verdict_id\":{\"value\":1,\"rationale\":\"smoke\"}},\"comment\":\"\"}"
+  call POST "/assignments/$assignment_id/submit" --header 'Content-Type: application/json' \
+    --data "$review" | grep -q '"status":"submitted"' \
+    || fail "submit did not store the review: $(cat "$work/body")"
+  expect_status 200 "submit"
+  call POST "/assignments/$assignment_id/submit" --header 'Content-Type: application/json' \
+    --data "$review" | grep -q '"code":"assignment_closed"' \
+    || fail "a second submit was not refused: $(cat "$work/body")"
+  expect_status 409 "second submit"
+
+  call GET "/projects/$project_id/assignments/mine" \
+    | grep -q "{\"id\":$assignment_id,\"item\":{\"id\":[0-9]*,\"external_id\":\"smoke-2\"}" \
+    || fail "the review is not in the history of $reviewer: $(cat "$work/body")"
+  call GET "/projects/$project_id/queue/summary" \
+    | grep -q '"available_to_me":1,"submitted_by_me":1,"active_assignment_id":null' \
+    || fail "queue summary of $reviewer after submitting: $(cat "$work/body")"
+  pass "claim -> draft -> heartbeat -> submit as $reviewer"
+done
+
+# The last reviewer takes the remaining item and gives it back.
+skipped="$(call POST "/projects/$project_id/assignments/claim" \
+  | sed -n 's/^{"id":\([0-9][0-9]*\),"project_id".*/\1/p')"
+[ -n "$skipped" ] || fail "no second item was handed out: $(cat "$work/body")"
+call POST "/assignments/$skipped/release" >/dev/null
+expect_status 204 "release"
+pass "release gives the item back"
+
+jar="$owner_jar"
+call GET "/projects/$project_id" \
+  | grep -q '"item_counts":{"open":1,"needs_adjudication":0,"resolved":1}' \
+  || fail "item counts did not change after two agreeing reviews: $(cat "$work/body")"
+call GET "/projects/$project_id/items?status=resolved" \
+  | grep -q '"external_id":"smoke-2".*"submitted_count":2.*"disagreement":0' \
+  || fail "smoke-2 is not resolved with 2 reviews: $(cat "$work/body")"
+pass "two agreeing reviews resolve the item and the project counts change"
+
 call POST /auth/logout >/dev/null
 expect_status 204 "logout"
 call GET /auth/me >/dev/null
