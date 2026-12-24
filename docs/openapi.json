@@ -1577,6 +1577,55 @@
         "title": "ScoreOut",
         "type": "object"
       },
+      "SubmitIn": {
+        "additionalProperties": false,
+        "description": "The finished review: a value for every criterion of the rubric (section 3.5.2).",
+        "properties": {
+          "comment": {
+            "default": "",
+            "maxLength": 4000,
+            "minLength": 0,
+            "pattern": "^[^\\x00]*$",
+            "title": "Comment",
+            "type": "string"
+          },
+          "scores": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SubmitScoreIn"
+            },
+            "maxProperties": 50,
+            "title": "Scores",
+            "type": "object"
+          }
+        },
+        "required": [
+          "scores"
+        ],
+        "title": "SubmitIn",
+        "type": "object"
+      },
+      "SubmitScoreIn": {
+        "additionalProperties": false,
+        "properties": {
+          "rationale": {
+            "default": "",
+            "maxLength": 2000,
+            "minLength": 0,
+            "pattern": "^[^\\x00]*$",
+            "title": "Rationale",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "SubmitScoreIn",
+        "type": "object"
+      },
       "Uploader": {
         "properties": {
           "display_name": {
@@ -2048,6 +2097,110 @@
           }
         },
         "summary": "Give the item back to the queue",
+        "tags": [
+          "assignments"
+        ]
+      }
+    },
+    "/api/v1/assignments/{aid}/submit": {
+      "post": {
+        "operationId": "submit_api_v1_assignments__aid__submit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "aid",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Aid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Submit the finished review: a value for every criterion",
         "tags": [
           "assignments"
         ]

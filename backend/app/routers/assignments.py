@@ -2,7 +2,7 @@ from fastapi import APIRouter, Response
 
 from app.deps import Clock, DbSession, PathId, Reviewer, SignedIn
 from app.errors import error_responses
-from app.schemas.assignments import AssignmentOut, DraftIn
+from app.schemas.assignments import AssignmentOut, DraftIn, SubmitIn
 from app.schemas.criteria import CriterionOut
 from app.services import assignments as assignments_service
 from app.services.assignments import AssignmentView
@@ -100,3 +100,19 @@ def heartbeat(aid: PathId, user: SignedIn, db: DbSession, clock: Clock) -> Assig
 )
 def release(aid: PathId, user: SignedIn, db: DbSession, clock: Clock) -> None:
     assignments_service.release(db, assignment_id=aid, reviewer_id=user.id, now=clock)
+
+
+@router.post(
+    "/{aid}/submit",
+    response_model=AssignmentOut,
+    summary="Submit the finished review: a value for every criterion",
+    responses=error_responses(400, 401, 403, 404, 409, 422),
+)
+def submit(
+    aid: PathId, body: SubmitIn, user: SignedIn, db: DbSession, clock: Clock
+) -> AssignmentOut:
+    return _to_out(
+        assignments_service.submit(
+            db, assignment_id=aid, reviewer_id=user.id, review=body, now=clock
+        )
+    )

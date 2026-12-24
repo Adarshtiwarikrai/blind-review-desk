@@ -33,6 +33,18 @@ class DraftIn(RequestModel):
     comment: Comment = ""
 
 
+class SubmitScoreIn(RequestModel):
+    value: StrictInt
+    rationale: Rationale = ""
+
+
+class SubmitIn(RequestModel):
+    """The finished review: a value for every criterion of the rubric (section 3.5.2)."""
+
+    scores: dict[str, SubmitScoreIn] = Field(max_length=MAX_CRITERIA)
+    comment: Comment = ""
+
+
 class DraftScoreOut(BaseModel):
     value: int | None
     rationale: str

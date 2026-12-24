@@ -1,4 +1,9 @@
-"""The review queue: claiming an item and working on the assignment (docs/SPEC.md 3.5.1)."""
+"""The review queue: claiming an item, working on the assignment and submitting the review
+(docs/SPEC.md sections 3.5.1 and 3.5.2).
+
+Lock order, the same for every writer so that none can deadlock another: assignment rows, then
+item rows, then the project row.
+"""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -11,7 +16,9 @@ from app.models import Assignment, Criterion, Item, Project
 from app.repos import assignments as assignments_repo
 from app.repos import criteria as criteria_repo
 from app.repos.assignments import Owned
-from app.schemas.assignments import DraftIn
+from app.schemas.assignments import DraftIn, SubmitIn
+from app.services import disagreement
+from app.services.disagreement import CriterionRatings
 
 # One retry: the unique indexes on assignments only fire when the same reviewer claims twice at
 # the same moment, and after the other request has committed step 2 finds its assignment.
@@ -192,3 +199,121 @@ def release(db: Session, *, assignment_id: int, reviewer_id: int, now: datetime)
     db.flush()
     assignments_repo.free_slot(db, item_id=owned.item.id)
     db.commit()
+
+
+def _submit_problems(review: SubmitIn, criteria: list[Criterion]) -> list[ErrorDetail]:
+    """One entry per problem, in rubric order, then keys that name no criterion."""
+    problems = []
+    for criterion in criteria:
+        ref = str(criterion.id)
+        score = review.scores.get(ref)
+        if score is None:
+            problems.append(ErrorDetail(field=f"scores.{ref}.value", issue="is required"))
+            continue
+        if not criterion.scale_min <= score.value <= criterion.scale_max:
+            problems.append(ErrorDetail(field=f"scores.{ref}.value", issue=_off_scale(criterion)))
+        if criterion.rationale_required and not score.rationale.strip():
+            problems.append(ErrorDetail(field=f"scores.{ref}.rationale", issue="is required"))
+    known = {str(criterion.id) for criterion in criteria}
+    problems += [
+        ErrorDetail(field=f"scores.{ref}", issue="no such criterion")
+        for ref in review.scores
+        if ref not in known
+    ]
+    return problems
+
+
+def _route(
+    db: Session, *, item: Item, project: Project, criteria: list[Criterion], now: datetime
+) -> None:
+    """The item has every review it needs: compute its disagreement and send it on."""
+    values: dict[int, list[int]] = {criterion.id: [] for criterion in criteria}
+    for criterion_id, value in assignments_repo.ratings_of(
+        db, item_id=item.id, criterion_ids=list(values)
+    ):
+        values[criterion_id].append(value)
+
+    outcome = disagreement.evaluate(
+        [
+            CriterionRatings(
+                criterion_id=criterion.id,
+                kind=criterion.kind,
+                scale_min=criterion.scale_min,
+                scale_max=criterion.scale_max,
+                weight=criterion.weight,
+                values=values[criterion.id],
+            )
+            for criterion in criteria
+        ],
+        threshold=project.adjudication_threshold,
+    )
+    item.disagreement = outcome.disagreement
+    item.status = outcome.status
+    if outcome.status == "resolved":
+        assignments_repo.add_final_scores(
+            db,
+            [
+                {
+                    "item_id": item.id,
+                    "criterion_id": criterion_id,
+                    "value": value,
+                    "source": "consensus",
+                    "decided_at": now,
+                }
+                for criterion_id, value in outcome.consensus.items()
+            ],
+        )
+
+
+def submit(
+    db: Session, *, assignment_id: int, reviewer_id: int, review: SubmitIn, now: datetime
+) -> AssignmentView:
+    """Validate and store a finished review, and route the item when it was the last one.
+
+    One transaction. The assignment row is locked first, so a second submit of the same
+    assignment waits and then finds it closed; the item row is locked next, so the submits of
+    one item are counted one by one.
+    """
+    owned = _open(db, assignment_id=assignment_id, reviewer_id=reviewer_id, now=now)
+    criteria = criteria_repo.list_ordered(db, owned.project.id)
+    problems = _submit_problems(review, criteria)
+    if problems:
+        db.rollback()
+        raise ApiError.validation(problems)
+
+    assignment = owned.assignment
+    scores = {
+        str(criterion.id): {
+            "value": review.scores[str(criterion.id)].value,
+            "rationale": review.scores[str(criterion.id)].rationale.strip(),
+        }
+        for criterion in criteria
+    }
+    item = assignments_repo.lock_item(db, assignment.item_id)
+    assignments_repo.add_scores(
+        db,
+        [
+            {
+                "assignment_id": assignment.id,
+                "item_id": item.id,
+                "criterion_id": criterion.id,
+                "reviewer_id": reviewer_id,
+                **scores[str(criterion.id)],
+            }
+            for criterion in criteria
+        ],
+    )
+    assignment.status = "submitted"
+    assignment.submitted_at = now
+    assignment.duration_seconds = int((now - assignment.claimed_at).total_seconds())
+    # The submitted scores stay readable on the assignment in the shape of a draft.
+    assignment.draft = scores
+    assignment.comment = review.comment
+
+    item.submitted_count += 1
+    if item.submitted_count == item.reviews_needed:
+        _route(db, item=item, project=owned.project, criteria=criteria, now=now)
+    db.flush()
+    assignments_repo.bump_stats_version(db, owned.project.id)
+    db.commit()
+    return _view(db, owned, criteria)

@@ -7,11 +7,12 @@ bind parameter (``status = $1``) proves nothing once the statement runs with a g
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import and_, select, text
+from sqlalchemy import and_, insert, select, text
 from sqlalchemy.orm import Session
 
-from app.models import Assignment, Item, Project, ProjectMember
+from app.models import Assignment, FinalScore, Item, Project, ProjectMember, Score
 
 # Step 1. The expired rows are locked in id order before they change, so two claimers that
 # reclaim at the same time queue on the first shared row instead of deadlocking on two of them.
@@ -162,3 +163,49 @@ def get_owned(
         statement = statement.with_for_update(of=Assignment)
     row = db.execute(statement).one_or_none()
     return None if row is None else Owned(row[0], row[1], row[2], row[3])
+
+
+def lock_item(db: Session, item_id: int) -> Item:
+    """Re-read the item under a row lock held until the transaction ends.
+
+    Submits of the same item run one after the other from here, so exactly one of them sees the
+    count reach ``reviews_needed`` and routes the item.
+    """
+    return db.execute(
+        select(Item)
+        .where(Item.id == item_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+
+
+def add_scores(db: Session, rows: list[dict[str, Any]]) -> None:
+    db.execute(insert(Score), rows)
+
+
+def ratings_of(db: Session, *, item_id: int, criterion_ids: list[int]) -> list[tuple[int, int]]:
+    """(criterion id, value) of every submitted score of the item.
+
+    An index-only scan of ix_scores_agreement (criterion_id, item_id) INCLUDE (value, ...).
+    """
+    rows = db.execute(
+        select(Score.criterion_id, Score.value)
+        .where(Score.criterion_id.in_(criterion_ids), Score.item_id == item_id)
+        .order_by(Score.criterion_id, Score.id)
+    )
+    return [(row[0], row[1]) for row in rows]
+
+
+def add_final_scores(db: Session, rows: list[dict[str, Any]]) -> None:
+    db.execute(insert(FinalScore), rows)
+
+
+def bump_stats_version(db: Session, project_id: int) -> None:
+    """Invalidate the project's cached agreement statistics (section 3.5.3).
+
+    The project row is the last lock a submit takes, after its assignment and its item.
+    """
+    db.execute(
+        text("UPDATE projects SET stats_version = stats_version + 1 WHERE id = :project_id"),
+        {"project_id": project_id},
+    )

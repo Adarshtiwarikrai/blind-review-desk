@@ -19,6 +19,7 @@ from tests.api.reviewing import (
     claim,
     claimed,
     item_row,
+    scores_for,
 )
 from tests.conftest import (
     CSRF,
@@ -784,19 +785,28 @@ class TestReadAssignment:
         assert queries.count == small
 
 
+COMPLETE_REVIEW = "a complete review of the assignment"
+
 # Every call that changes an assignment: (method, action, body).
-CHANGES: list[tuple[str, str, dict[str, Any] | None]] = [
+CHANGES: list[tuple[str, str, dict[str, Any] | str | None]] = [
     ("put", "draft", {"scores": {}, "comment": ""}),
     ("post", "heartbeat", None),
     ("post", "release", None),
+    ("post", "submit", COMPLETE_REVIEW),
 ]
 CHANGE_IDS = [action for _, action, _ in CHANGES]
 
 
 def change(
-    client: TestClient, assignment_id: int, method: str, action: str, body: dict[str, Any] | None
+    client: TestClient,
+    assignment: dict[str, Any],
+    method: str,
+    action: str,
+    body: dict[str, Any] | str | None,
 ) -> Any:
-    return client.request(method, assignment_url(assignment_id, action), json=body)
+    if body == COMPLETE_REVIEW:
+        body = {"scores": scores_for(assignment), "comment": ""}
+    return client.request(method, assignment_url(assignment["id"], action), json=body)
 
 
 @pytest.mark.usefixtures("rubric")
@@ -812,7 +822,7 @@ class TestChangesAreForTheAssigneeWhileTheLeaseRuns:
     def test_signed_out_is_401(
         self, api: TestClient, mine: dict[str, Any], method: str, action: str, body: Any
     ) -> None:
-        response = change(api, mine["id"], method, action, body)
+        response = change(api, mine, method, action, body)
 
         assert (response.status_code, error_code(response)) == (401, "unauthenticated")
 
@@ -828,7 +838,7 @@ class TestChangesAreForTheAssigneeWhileTheLeaseRuns:
         client = as_user(rita)
         client.headers.pop(next(iter(CSRF)))
 
-        response = change(client, mine["id"], method, action, body)
+        response = change(client, mine, method, action, body)
 
         assert (response.status_code, error_code(response)) == (403, "csrf_header_missing")
 
@@ -849,7 +859,7 @@ class TestChangesAreForTheAssigneeWhileTheLeaseRuns:
         before = assignment_row(db, mine["id"])
         snapshot = (before.status, before.lease_expires_at, before.draft, before.comment)
 
-        response = change(as_user(user), mine["id"], method, action, body)
+        response = change(as_user(user), mine, method, action, body)
 
         assert (response.status_code, error_code(response)) == (404, "not_found")
         after = assignment_row(db, mine["id"])
@@ -869,7 +879,7 @@ class TestChangesAreForTheAssigneeWhileTheLeaseRuns:
         db.query(ProjectMember).filter_by(project_id=project.id, user_id=rita.id).delete()
         db.commit()
 
-        response = change(as_user(rita), mine["id"], method, action, body)
+        response = change(as_user(rita), mine, method, action, body)
 
         assert (response.status_code, error_code(response)) == (404, "not_found")
 
@@ -889,14 +899,14 @@ class TestChangesAreForTheAssigneeWhileTheLeaseRuns:
         )
         db.commit()
 
-        response = change(as_user(rita), mine["id"], method, action, body)
+        response = change(as_user(rita), mine, method, action, body)
 
         assert (response.status_code, error_code(response)) == (403, "forbidden")
 
     def test_an_id_that_is_not_a_positive_integer_is_422(
         self, as_user: ClientFactory, rita: User, method: str, action: str, body: Any
     ) -> None:
-        response = change(as_user(rita), 0, method, action, body)
+        response = change(as_user(rita), {"id": 0, "criteria": []}, method, action, body)
 
         assert (response.status_code, error_code(response)) == (422, "validation_failed")
 
@@ -914,7 +924,7 @@ class TestChangesAreForTheAssigneeWhileTheLeaseRuns:
         client = as_user(rita)
         clock.advance(minutes=30, seconds=1)
 
-        response = change(client, mine["id"], method, action, body)
+        response = change(client, mine, method, action, body)
 
         assert (response.status_code, error_code(response)) == (409, "lease_expired")
         # Nothing brings the lease back, and the slot is only freed by the next claim.
@@ -938,7 +948,7 @@ class TestChangesAreForTheAssigneeWhileTheLeaseRuns:
         client = as_user(rita)
         clock.advance(minutes=30)
 
-        assert change(client, mine["id"], method, action, body).is_success
+        assert change(client, mine, method, action, body).is_success
 
     def test_once_the_item_was_reclaimed_it_is_409_lease_expired(
         self,
@@ -958,7 +968,7 @@ class TestChangesAreForTheAssigneeWhileTheLeaseRuns:
         claimed(as_user(ravi), project)
         assert assignment_row(db, mine["id"]).status == "expired"
 
-        response = change(client, mine["id"], method, action, body)
+        response = change(client, mine, method, action, body)
 
         assert (response.status_code, error_code(response)) == (409, "lease_expired")
 
@@ -980,7 +990,7 @@ class TestChangesAreForTheAssigneeWhileTheLeaseRuns:
         # Closed wins over the lease: the assignment did not expire, it was finished.
         clock.advance(hours=1)
 
-        response = change(as_user(rita), mine["id"], method, action, body)
+        response = change(as_user(rita), mine, method, action, body)
 
         assert (response.status_code, error_code(response)) == (409, "assignment_closed")
         assert assignment_row(db, mine["id"]).status == status

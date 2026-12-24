@@ -91,6 +91,10 @@ VALID_BODIES: dict[tuple[str, str], dict[str, Any]] = {
         "scores": {"{review_cid}": {"value": 3, "rationale": "Mostly right."}},
         "comment": "Check the date.",
     },
+    ("post", "/assignments/{aid}/submit"): {
+        "scores": {"{review_cid}": {"value": 3, "rationale": "Mostly right."}},
+        "comment": "One wrong date.",
+    },
 }
 
 
