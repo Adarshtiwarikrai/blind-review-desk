@@ -6,11 +6,12 @@ from datetime import datetime, timedelta
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.errors import ApiError
+from app.errors import ApiError, ErrorDetail
 from app.models import Assignment, Criterion, Item, Project
 from app.repos import assignments as assignments_repo
 from app.repos import criteria as criteria_repo
 from app.repos.assignments import Owned
+from app.schemas.assignments import DraftIn
 
 # One retry: the unique indexes on assignments only fire when the same reviewer claims twice at
 # the same moment, and after the other request has committed step 2 finds its assignment.
@@ -29,22 +30,24 @@ class AssignmentView:
     model_label: str | None
 
 
-def _view(db: Session, owned: Owned) -> AssignmentView:
+def _view(db: Session, owned: Owned, criteria: list[Criterion] | None = None) -> AssignmentView:
     return AssignmentView(
         assignment=owned.assignment,
         item=owned.item,
-        criteria=criteria_repo.list_ordered(db, owned.project.id),
+        criteria=criteria_repo.list_ordered(db, owned.project.id) if criteria is None else criteria,
         model_label=None if owned.project.blind_model_labels else owned.item.model_label,
     )
 
 
-def _owned(db: Session, *, assignment_id: int, reviewer_id: int) -> Owned:
+def _owned(db: Session, *, assignment_id: int, reviewer_id: int, lock: bool = False) -> Owned:
     """The caller's own assignment, or raise.
 
     Someone else's assignment is 404, exactly like one that does not exist, and so is the
     caller's own once they have left the project. A member who is no longer a reviewer gets 403.
     """
-    owned = assignments_repo.get_owned(db, assignment_id=assignment_id, reviewer_id=reviewer_id)
+    owned = assignments_repo.get_owned(
+        db, assignment_id=assignment_id, reviewer_id=reviewer_id, lock=lock
+    )
     if owned is None or owned.role is None:
         db.rollback()
         raise ApiError.not_found()
@@ -111,3 +114,69 @@ def claim(
 def get_assignment(db: Session, *, assignment_id: int, reviewer_id: int) -> AssignmentView:
     """Readable in every status and after the lease has passed, so the draft is never lost."""
     return _view(db, _owned(db, assignment_id=assignment_id, reviewer_id=reviewer_id))
+
+
+def _open(db: Session, *, assignment_id: int, reviewer_id: int, now: datetime) -> Owned:
+    """The caller's assignment, locked, if it can still be worked on; otherwise 409.
+
+    A lease that has passed is final even while the row still says 'claimed' (nobody has claimed
+    in the project since): the slot may be handed to someone else at any moment, so nothing
+    brings the lease back, not even a heartbeat.
+    """
+    owned = _owned(db, assignment_id=assignment_id, reviewer_id=reviewer_id, lock=True)
+    assignment = owned.assignment
+    lapsed = assignment.status == "claimed" and assignment.lease_expires_at < now
+    if assignment.status == "expired" or lapsed:
+        db.rollback()
+        raise ApiError.conflict(
+            "lease_expired", "The lease on this item has expired. Claim again to continue."
+        )
+    if assignment.status != "claimed":
+        db.rollback()
+        raise ApiError.conflict("assignment_closed", "This assignment is already closed.")
+    return owned
+
+
+def _off_scale(criterion: Criterion) -> str:
+    return f"must be a whole number from {criterion.scale_min} to {criterion.scale_max}"
+
+
+def _draft_problems(draft: DraftIn, criteria: list[Criterion]) -> list[ErrorDetail]:
+    by_ref = {str(criterion.id): criterion for criterion in criteria}
+    problems = []
+    for ref, score in draft.scores.items():
+        criterion = by_ref.get(ref)
+        if criterion is None:
+            problems.append(ErrorDetail(field=f"scores.{ref}", issue="no such criterion"))
+        elif score.value is not None and not (
+            criterion.scale_min <= score.value <= criterion.scale_max
+        ):
+            problems.append(ErrorDetail(field=f"scores.{ref}.value", issue=_off_scale(criterion)))
+    return problems
+
+
+def save_draft(
+    db: Session, *, assignment_id: int, reviewer_id: int, draft: DraftIn, now: datetime
+) -> AssignmentView:
+    """Replace the stored draft. Saving does not extend the lease; the heartbeat does."""
+    owned = _open(db, assignment_id=assignment_id, reviewer_id=reviewer_id, now=now)
+    criteria = criteria_repo.list_ordered(db, owned.project.id)
+    problems = _draft_problems(draft, criteria)
+    if problems:
+        db.rollback()
+        raise ApiError.validation(problems)
+
+    owned.assignment.draft = {ref: score.model_dump() for ref, score in draft.scores.items()}
+    owned.assignment.comment = draft.comment
+    db.commit()
+    return _view(db, owned, criteria)
+
+
+def heartbeat(
+    db: Session, *, assignment_id: int, reviewer_id: int, now: datetime
+) -> AssignmentView:
+    """Move the lease to now + the project's lease length. Nothing else changes."""
+    owned = _open(db, assignment_id=assignment_id, reviewer_id=reviewer_id, now=now)
+    owned.assignment.lease_expires_at = now + timedelta(minutes=owned.project.lease_minutes)
+    db.commit()
+    return _view(db, owned)

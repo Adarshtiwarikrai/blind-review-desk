@@ -1,13 +1,36 @@
 """An assignment: one reviewer's claim on one item, with the draft they are working on."""
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StrictInt
 
-from app.schemas.criteria import CriterionOut
+from app.schemas.base import RequestModel, no_nul_text
+from app.schemas.criteria import MAX_CRITERIA, CriterionOut
 
 AssignmentStatus = Literal["claimed", "submitted", "released", "expired"]
+
+MAX_RATIONALE_LENGTH = 2000
+MAX_COMMENT_LENGTH = 4000
+
+Rationale = Annotated[str, no_nul_text(max_length=MAX_RATIONALE_LENGTH)]
+Comment = Annotated[str, no_nul_text(max_length=MAX_COMMENT_LENGTH)]
+
+
+class DraftScoreIn(RequestModel):
+    # Strict: "3", 3.0 and true are not scores. ``null`` means "not scored yet".
+    value: StrictInt | None = None
+    rationale: Rationale = ""
+
+
+class DraftIn(RequestModel):
+    """The whole draft as the reviewer has it now; it replaces the stored one. Partial on
+    purpose: any subset of the criteria, values may be ``null``."""
+
+    # Keyed by criterion id. Whether a key names a criterion of this rubric is checked against
+    # the project, so every bad key is reported the same way: ``scores.<key>``.
+    scores: dict[str, DraftScoreIn] = Field(default_factory=dict, max_length=MAX_CRITERIA)
+    comment: Comment = ""
 
 
 class DraftScoreOut(BaseModel):

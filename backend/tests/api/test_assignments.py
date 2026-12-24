@@ -1,6 +1,8 @@
 """Claiming items and reading assignments (docs/SPEC.md sections 3.4 and 3.5.1)."""
 
+import json
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -780,3 +782,500 @@ class TestReadAssignment:
         client.get(assignment_url(large_id))
 
         assert queries.count == small
+
+
+# Every call that changes an assignment: (method, action, body).
+CHANGES: list[tuple[str, str, dict[str, Any] | None]] = [
+    ("put", "draft", {"scores": {}, "comment": ""}),
+    ("post", "heartbeat", None),
+]
+CHANGE_IDS = [action for _, action, _ in CHANGES]
+
+
+def change(
+    client: TestClient, assignment_id: int, method: str, action: str, body: dict[str, Any] | None
+) -> Any:
+    return client.request(method, assignment_url(assignment_id, action), json=body)
+
+
+@pytest.mark.usefixtures("rubric")
+@pytest.mark.parametrize(("method", "action", "body"), CHANGES, ids=CHANGE_IDS)
+class TestChangesAreForTheAssigneeWhileTheLeaseRuns:
+    @pytest.fixture
+    def mine(
+        self, as_user: ClientFactory, rita: User, owner: User, project: Project, db: Session
+    ) -> dict[str, Any]:
+        add_items(db, project, owner, 1)
+        return claimed(as_user(rita), project)
+
+    def test_signed_out_is_401(
+        self, api: TestClient, mine: dict[str, Any], method: str, action: str, body: Any
+    ) -> None:
+        response = change(api, mine["id"], method, action, body)
+
+        assert (response.status_code, error_code(response)) == (401, "unauthenticated")
+
+    def test_without_the_csrf_header_is_403(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        mine: dict[str, Any],
+        method: str,
+        action: str,
+        body: Any,
+    ) -> None:
+        client = as_user(rita)
+        client.headers.pop(next(iter(CSRF)))
+
+        response = change(client, mine["id"], method, action, body)
+
+        assert (response.status_code, error_code(response)) == (403, "csrf_header_missing")
+
+    @pytest.mark.parametrize("who", ["ravi", "owner", "adjudicator", "admin"])
+    def test_anyone_else_gets_404_and_changes_nothing(
+        self,
+        as_user: ClientFactory,
+        make_user: UserFactory,
+        mine: dict[str, Any],
+        db: Session,
+        method: str,
+        action: str,
+        body: Any,
+        who: str,
+        request: pytest.FixtureRequest,
+    ) -> None:
+        user = make_user(is_admin=True) if who == "admin" else request.getfixturevalue(who)
+        before = assignment_row(db, mine["id"])
+        snapshot = (before.status, before.lease_expires_at, before.draft, before.comment)
+
+        response = change(as_user(user), mine["id"], method, action, body)
+
+        assert (response.status_code, error_code(response)) == (404, "not_found")
+        after = assignment_row(db, mine["id"])
+        assert (after.status, after.lease_expires_at, after.draft, after.comment) == snapshot
+
+    def test_a_reviewer_removed_from_the_project_gets_404(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        project: Project,
+        mine: dict[str, Any],
+        db: Session,
+        method: str,
+        action: str,
+        body: Any,
+    ) -> None:
+        db.query(ProjectMember).filter_by(project_id=project.id, user_id=rita.id).delete()
+        db.commit()
+
+        response = change(as_user(rita), mine["id"], method, action, body)
+
+        assert (response.status_code, error_code(response)) == (404, "not_found")
+
+    def test_a_member_who_is_no_longer_a_reviewer_gets_403(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        project: Project,
+        mine: dict[str, Any],
+        db: Session,
+        method: str,
+        action: str,
+        body: Any,
+    ) -> None:
+        db.query(ProjectMember).filter_by(project_id=project.id, user_id=rita.id).update(
+            {"role": "owner"}
+        )
+        db.commit()
+
+        response = change(as_user(rita), mine["id"], method, action, body)
+
+        assert (response.status_code, error_code(response)) == (403, "forbidden")
+
+    def test_an_id_that_is_not_a_positive_integer_is_422(
+        self, as_user: ClientFactory, rita: User, method: str, action: str, body: Any
+    ) -> None:
+        response = change(as_user(rita), 0, method, action, body)
+
+        assert (response.status_code, error_code(response)) == (422, "validation_failed")
+
+    def test_after_the_lease_has_passed_it_is_409_lease_expired(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        mine: dict[str, Any],
+        db: Session,
+        clock: FakeClock,
+        method: str,
+        action: str,
+        body: Any,
+    ) -> None:
+        client = as_user(rita)
+        clock.advance(minutes=30, seconds=1)
+
+        response = change(client, mine["id"], method, action, body)
+
+        assert (response.status_code, error_code(response)) == (409, "lease_expired")
+        # Nothing brings the lease back, and the slot is only freed by the next claim.
+        row = assignment_row(db, mine["id"])
+        assert (row.status, row.lease_expires_at.isoformat()) == (
+            "claimed",
+            mine["lease_expires_at"].replace("Z", "+00:00"),
+        )
+        assert item_row(db, mine["item"]["id"]).slots_taken == 1
+
+    def test_on_the_last_instant_of_the_lease_it_still_works(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        mine: dict[str, Any],
+        clock: FakeClock,
+        method: str,
+        action: str,
+        body: Any,
+    ) -> None:
+        client = as_user(rita)
+        clock.advance(minutes=30)
+
+        assert change(client, mine["id"], method, action, body).is_success
+
+    def test_once_the_item_was_reclaimed_it_is_409_lease_expired(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        ravi: User,
+        project: Project,
+        mine: dict[str, Any],
+        db: Session,
+        clock: FakeClock,
+        method: str,
+        action: str,
+        body: Any,
+    ) -> None:
+        client = as_user(rita)
+        clock.advance(hours=1)
+        claimed(as_user(ravi), project)
+        assert assignment_row(db, mine["id"]).status == "expired"
+
+        response = change(client, mine["id"], method, action, body)
+
+        assert (response.status_code, error_code(response)) == (409, "lease_expired")
+
+    @pytest.mark.parametrize("status", ["submitted", "released"])
+    def test_a_closed_assignment_is_409_assignment_closed(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        mine: dict[str, Any],
+        db: Session,
+        clock: FakeClock,
+        method: str,
+        action: str,
+        body: Any,
+        status: str,
+    ) -> None:
+        assignment_row(db, mine["id"]).status = status
+        db.commit()
+        # Closed wins over the lease: the assignment did not expire, it was finished.
+        clock.advance(hours=1)
+
+        response = change(as_user(rita), mine["id"], method, action, body)
+
+        assert (response.status_code, error_code(response)) == (409, "assignment_closed")
+        assert assignment_row(db, mine["id"]).status == status
+
+
+@pytest.mark.usefixtures("rubric")
+class TestDraft:
+    @pytest.fixture
+    def client(self, as_user: ClientFactory, rita: User) -> TestClient:
+        return as_user(rita)
+
+    @pytest.fixture
+    def mine(
+        self, client: TestClient, owner: User, project: Project, db: Session
+    ) -> dict[str, Any]:
+        add_items(db, project, owner, 1)
+        return claimed(client, project)
+
+    def save(self, client: TestClient, mine: dict[str, Any], body: Any) -> Any:
+        return client.put(assignment_url(mine["id"], "draft"), json=body)
+
+    def test_saves_a_partial_draft_and_returns_the_assignment(
+        self, client: TestClient, mine: dict[str, Any], rubric: list[Criterion]
+    ) -> None:
+        accuracy, fluency, _ = rubric
+        draft = {
+            "scores": {
+                str(accuracy.id): {"value": 4, "rationale": "One wrong date."},
+                str(fluency.id): {"value": None, "rationale": ""},
+            },
+            "comment": "Half done.",
+        }
+
+        response = self.save(client, mine, draft)
+
+        assert response.status_code == 200
+        assert response.json() == mine | {"draft": draft}
+        assert client.get(assignment_url(mine["id"])).json()["draft"] == draft
+
+    def test_value_and_rationale_default_to_not_scored(
+        self, client: TestClient, mine: dict[str, Any], rubric: list[Criterion]
+    ) -> None:
+        response = self.save(client, mine, {"scores": {str(rubric[0].id): {}}})
+
+        assert response.json()["draft"] == {
+            "scores": {str(rubric[0].id): {"value": None, "rationale": ""}},
+            "comment": "",
+        }
+
+    def test_each_save_replaces_the_whole_draft(
+        self, client: TestClient, mine: dict[str, Any], rubric: list[Criterion]
+    ) -> None:
+        first = {str(rubric[0].id): {"value": 2, "rationale": "x"}}
+        second = {str(rubric[1].id): {"value": 5, "rationale": ""}}
+        self.save(client, mine, {"scores": first, "comment": "first"})
+
+        self.save(client, mine, {"scores": second})
+
+        assert client.get(assignment_url(mine["id"])).json()["draft"] == {
+            "scores": second,
+            "comment": "",
+        }
+
+    def test_an_empty_body_clears_the_draft(
+        self, client: TestClient, mine: dict[str, Any], rubric: list[Criterion]
+    ) -> None:
+        self.save(client, mine, {"scores": {str(rubric[0].id): {"value": 2}}, "comment": "x"})
+
+        response = self.save(client, mine, {})
+
+        assert response.status_code == 200
+        assert response.json()["draft"] == {"scores": {}, "comment": ""}
+
+    def test_saving_does_not_extend_the_lease(
+        self, client: TestClient, mine: dict[str, Any], clock: FakeClock
+    ) -> None:
+        clock.advance(minutes=10)
+
+        response = self.save(client, mine, {"comment": "still here"})
+
+        assert response.json()["lease_expires_at"] == mine["lease_expires_at"]
+
+    def test_the_longest_rationale_and_comment_are_accepted(
+        self, client: TestClient, mine: dict[str, Any], rubric: list[Criterion]
+    ) -> None:
+        response = self.save(
+            client,
+            mine,
+            {
+                "scores": {str(rubric[0].id): {"value": 1, "rationale": "r" * 2000}},
+                "comment": "c" * 4000,
+            },
+        )
+
+        assert response.status_code == 200
+
+    def test_every_problem_is_reported_against_its_field(
+        self,
+        client: TestClient,
+        mine: dict[str, Any],
+        rubric: list[Criterion],
+        db: Session,
+    ) -> None:
+        accuracy, fluency, verdict = rubric
+
+        response = self.save(
+            client,
+            mine,
+            {
+                "scores": {
+                    str(accuracy.id): {"value": 6, "rationale": ""},
+                    str(fluency.id): {"value": 0, "rationale": ""},
+                    str(verdict.id): {"value": 3, "rationale": ""},
+                    "999999": {"value": 1, "rationale": ""},
+                    "accuracy": {"value": 1, "rationale": ""},
+                },
+                "comment": "",
+            },
+        )
+
+        assert (response.status_code, error_code(response)) == (422, "validation_failed")
+        assert response.json()["error"]["details"] == [
+            {"field": f"scores.{accuracy.id}.value", "issue": "must be a whole number from 1 to 5"},
+            {"field": f"scores.{fluency.id}.value", "issue": "must be a whole number from 1 to 5"},
+            {"field": f"scores.{verdict.id}.value", "issue": "must be a whole number from 0 to 2"},
+            {"field": "scores.999999", "issue": "no such criterion"},
+            {"field": "scores.accuracy", "issue": "no such criterion"},
+        ]
+        assert assignment_row(db, mine["id"]).draft == {}
+
+    def test_a_criterion_of_another_project_is_not_in_this_rubric(
+        self,
+        client: TestClient,
+        mine: dict[str, Any],
+        make_project: ProjectFactory,
+        owner: User,
+        db: Session,
+    ) -> None:
+        foreign = add_criterion(db, make_project(owner))
+
+        response = self.save(client, mine, {"scores": {str(foreign.id): {"value": 3}}})
+
+        assert response.status_code == 422
+        assert response.json()["error"]["details"] == [
+            {"field": f"scores.{foreign.id}", "issue": "no such criterion"}
+        ]
+
+    @pytest.mark.parametrize("value", ["3", 2.5, 3.0, True, [3], {"n": 3}])
+    def test_a_value_that_is_not_an_integer_is_422(
+        self, client: TestClient, mine: dict[str, Any], rubric: list[Criterion], value: object
+    ) -> None:
+        ref = str(rubric[0].id)
+
+        response = self.save(client, mine, {"scores": {ref: {"value": value}}})
+
+        assert (response.status_code, error_code(response)) == (422, "validation_failed")
+        fields = {detail["field"] for detail in response.json()["error"]["details"]}
+        assert fields == {f"scores.{ref}.value"}
+
+    @pytest.mark.parametrize(
+        ("body", "field"),
+        [
+            ({"comment": "c" * 4001}, "comment"),
+            (
+                {"scores": {"{ref}": {"value": 1, "rationale": "r" * 2001}}},
+                "scores.{ref}.rationale",
+            ),
+            ({"scores": {"{ref}": {"value": 1, "note": "x"}}}, "scores.{ref}.note"),
+            ({"scores": {"{ref}": 3}}, "scores.{ref}"),
+            ({"scores": [1, 2]}, "scores"),
+            ({"scores": {"": {"value": 1}}}, "scores."),
+            ({"scores": {"1\u0000": {"value": 1}}}, "scores"),
+            ({"comment": None}, "comment"),
+            ({"submit": True}, "submit"),
+        ],
+    )
+    def test_a_malformed_draft_is_422_on_the_offending_field(
+        self,
+        client: TestClient,
+        mine: dict[str, Any],
+        rubric: list[Criterion],
+        body: dict[str, Any],
+        field: str,
+    ) -> None:
+        ref = str(rubric[0].id)
+        body = json.loads(json.dumps(body).replace("{ref}", ref))
+
+        response = self.save(client, mine, body)
+
+        assert (response.status_code, error_code(response)) == (422, "validation_failed")
+        fields = [detail["field"] for detail in response.json()["error"]["details"]]
+        assert field.replace("{ref}", ref) in fields
+
+    def test_more_scores_than_a_rubric_can_have_is_422(
+        self, client: TestClient, mine: dict[str, Any]
+    ) -> None:
+        scores = {str(number): {"value": 1} for number in range(1, 52)}
+
+        response = self.save(client, mine, {"scores": scores})
+
+        assert (response.status_code, error_code(response)) == (422, "validation_failed")
+
+    def test_a_body_that_is_not_json_is_400(self, client: TestClient, mine: dict[str, Any]) -> None:
+        response = client.put(
+            assignment_url(mine["id"], "draft"),
+            content=b"{not json",
+            headers={"Content-Type": "application/json"},
+        )
+
+        assert (response.status_code, error_code(response)) == (400, "malformed_request")
+
+    def test_the_draft_survives_the_end_of_the_lease(
+        self,
+        client: TestClient,
+        mine: dict[str, Any],
+        rubric: list[Criterion],
+        clock: FakeClock,
+    ) -> None:
+        draft = {
+            "scores": {str(rubric[0].id): {"value": 3, "rationale": "kept"}},
+            "comment": "kept too",
+        }
+        self.save(client, mine, draft)
+
+        clock.advance(hours=2)
+        refused = self.save(client, mine, {"comment": "too late"})
+        read = client.get(assignment_url(mine["id"]))
+
+        assert error_code(refused) == "lease_expired"
+        assert read.status_code == 200
+        assert read.json()["draft"] == draft
+
+
+@pytest.mark.usefixtures("rubric")
+class TestHeartbeat:
+    def test_moves_the_lease_to_now_plus_the_lease_length_and_nothing_else(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        owner: User,
+        project: Project,
+        db: Session,
+        clock: FakeClock,
+    ) -> None:
+        add_items(db, project, owner, 1)
+        client = as_user(rita)
+        mine = claimed(client, project)
+
+        clock.advance(minutes=20)
+        response = client.post(assignment_url(mine["id"], "heartbeat"))
+
+        assert response.status_code == 200
+        assert response.json() == mine | {
+            "lease_expires_at": (clock() + timedelta(minutes=30)).isoformat().replace("+00:00", "Z")
+        }
+        assert assignment_row(db, mine["id"]).lease_expires_at == clock() + timedelta(minutes=30)
+        assert item_row(db, mine["item"]["id"]).slots_taken == 1
+
+    def test_a_heartbeat_keeps_the_item_out_of_the_pool(
+        self,
+        as_user: ClientFactory,
+        make_project: ProjectFactory,
+        rita: User,
+        ravi: User,
+        owner: User,
+        db: Session,
+        clock: FakeClock,
+    ) -> None:
+        project = make_project(owner, status="active", reviewers=(rita, ravi), reviews_per_item=1)
+        add_criterion(db, project)
+        add_items(db, project, owner, 1)
+        client = as_user(rita)
+        mine = claimed(client, project)
+
+        clock.advance(minutes=25)
+        client.post(assignment_url(mine["id"], "heartbeat"))
+        clock.advance(minutes=25)
+
+        assert claim(as_user(ravi), project).status_code == 204
+        assert claimed(client, project)["id"] == mine["id"]
+
+    def test_it_uses_the_lease_length_the_project_has_now(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        owner: User,
+        project: Project,
+        db: Session,
+        clock: FakeClock,
+    ) -> None:
+        add_items(db, project, owner, 1)
+        client = as_user(rita)
+        mine = claimed(client, project)
+        project.lease_minutes = 90
+        db.commit()
+
+        client.post(assignment_url(mine["id"], "heartbeat"))
+
+        assert assignment_row(db, mine["id"]).lease_expires_at == clock() + timedelta(minutes=90)

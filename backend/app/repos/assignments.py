@@ -129,8 +129,15 @@ class Owned:
     role: str | None
 
 
-def get_owned(db: Session, *, assignment_id: int, reviewer_id: int) -> Owned | None:
-    """The assignment if it belongs to ``reviewer_id``, in one query."""
+def get_owned(
+    db: Session, *, assignment_id: int, reviewer_id: int, lock: bool = False
+) -> Owned | None:
+    """The assignment if it belongs to ``reviewer_id``, in one query.
+
+    With ``lock`` the assignment row (and only that row) is locked until the transaction ends,
+    so whoever changes the assignment decides on its current state. Reclaiming a lapsed lease
+    takes the same lock: a submit and a reclaim of one assignment run one after the other.
+    """
     statement = (
         select(Assignment, Item, Project, ProjectMember.role)
         .join(Item, Item.id == Assignment.item_id)
@@ -146,5 +153,7 @@ def get_owned(db: Session, *, assignment_id: int, reviewer_id: int) -> Owned | N
         # The queue changes rows with plain SQL; never answer from a copy the session holds.
         .execution_options(populate_existing=True)
     )
+    if lock:
+        statement = statement.with_for_update(of=Assignment)
     row = db.execute(statement).one_or_none()
     return None if row is None else Owned(row[0], row[1], row[2], row[3])

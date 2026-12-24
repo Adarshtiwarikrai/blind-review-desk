@@ -2,7 +2,7 @@ from fastapi import APIRouter, Response
 
 from app.deps import Clock, DbSession, PathId, Reviewer, SignedIn
 from app.errors import error_responses
-from app.schemas.assignments import AssignmentOut
+from app.schemas.assignments import AssignmentOut, DraftIn
 from app.schemas.criteria import CriterionOut
 from app.services import assignments as assignments_service
 from app.services.assignments import AssignmentView
@@ -62,3 +62,31 @@ def claim(access: Reviewer, db: DbSession, clock: Clock) -> AssignmentOut | Resp
 )
 def get_assignment(aid: PathId, user: SignedIn, db: DbSession) -> AssignmentOut:
     return _to_out(assignments_service.get_assignment(db, assignment_id=aid, reviewer_id=user.id))
+
+
+@router.put(
+    "/{aid}/draft",
+    response_model=AssignmentOut,
+    summary="Save the draft (any subset of the criteria; it replaces the stored draft)",
+    responses=error_responses(400, 401, 403, 404, 409, 422),
+)
+def save_draft(
+    aid: PathId, body: DraftIn, user: SignedIn, db: DbSession, clock: Clock
+) -> AssignmentOut:
+    return _to_out(
+        assignments_service.save_draft(
+            db, assignment_id=aid, reviewer_id=user.id, draft=body, now=clock
+        )
+    )
+
+
+@router.post(
+    "/{aid}/heartbeat",
+    response_model=AssignmentOut,
+    summary="Extend the lease to now + the project's lease_minutes",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
+def heartbeat(aid: PathId, user: SignedIn, db: DbSession, clock: Clock) -> AssignmentOut:
+    return _to_out(
+        assignments_service.heartbeat(db, assignment_id=aid, reviewer_id=user.id, now=clock)
+    )
