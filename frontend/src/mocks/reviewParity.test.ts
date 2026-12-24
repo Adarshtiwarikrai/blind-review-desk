@@ -5,8 +5,8 @@
  * Each case calls the mock directly and asserts what the FastAPI service answered for the same
  * request in the Milestone 2 integration pass. The shape of every mock answer is checked
  * separately against docs/openapi.json (`src/test/contract.ts`); these cases cover behaviour
- * the document cannot express. `it.fails` cases are defect M2-D8 of the M2 integration report:
- * they turn red when the mock is brought in line; make them plain `it` then.
+ * the document cannot express (defect M2-D8 of the M2 integration report was that the mock
+ * differed in the last four).
  */
 import { describe, expect, it } from 'vitest';
 
@@ -68,14 +68,14 @@ describe('M2-D8: parity of the review mock with the backend', () => {
     });
   });
 
-  it.fails('accepts an empty draft body: every part of a draft is optional', async () => {
+  it('accepts an empty draft body: every part of a draft is optional', async () => {
     const { id } = await claimAsRita();
 
     // Backend: `{}` clears the draft and answers 200 (docs/backend.md, "Draft body").
     expect((await call('PUT', `/assignments/${id}/draft`, {})).status).toBe(200);
   });
 
-  it.fails('trims the rationales of a submitted review, as the backend does', async () => {
+  it('trims the rationales of a submitted review, as the backend does', async () => {
     const { id } = await claimAsRita();
 
     const submitted = await call('POST', `/assignments/${id}/submit`, {
@@ -94,16 +94,32 @@ describe('M2-D8: parity of the review mock with the backend', () => {
     });
   });
 
-  it.fails(
-    'checks the shape of a body before the state of the assignment (422 before 409)',
-    async () => {
-      const { id } = await claimAsRita();
-      await call('POST', `/assignments/${id}/release`);
+  it('checks the shape of a body before the state of the assignment (422 before 409)', async () => {
+    const { id } = await claimAsRita();
+    await call('POST', `/assignments/${id}/release`);
 
-      // Backend: a body whose shape is wrong is 422 even on a closed assignment.
-      const refused = await call('PUT', `/assignments/${id}/draft`, { scores: [] });
+    // Backend: a body whose shape is wrong is 422 even on a closed assignment.
+    const refused = await call('PUT', `/assignments/${id}/draft`, { scores: [] });
 
-      expect(refused.status).toBe(422);
-    },
-  );
+    expect(refused.status).toBe(422);
+    // ...and a well-formed one is told about the assignment, not about the rubric.
+    const closed = await call('POST', `/assignments/${id}/submit`, { scores: {} });
+    expect(closed).toMatchObject({ status: 409, body: { error: { code: 'assignment_closed' } } });
+  });
+
+  it('answers 404 to a reviewer who left the project and 403 to one whose role changed', async () => {
+    const { id } = await claimAsRita();
+    const membership = db.members.find(
+      (member) => member.project_id === ACTIVE_PROJECT_ID && member.user_id === db.sessionUserId,
+    );
+    if (!membership) throw new Error('Expected rita to be a member');
+
+    membership.role = 'adjudicator';
+    expect((await call('GET', `/assignments/${id}`)).status).toBe(403);
+    expect((await call('POST', `/assignments/${id}/heartbeat`)).status).toBe(403);
+
+    db.members.splice(db.members.indexOf(membership), 1);
+    expect((await call('GET', `/assignments/${id}`)).status).toBe(404);
+    expect((await call('PUT', `/assignments/${id}/draft`, {})).status).toBe(404);
+  });
 });

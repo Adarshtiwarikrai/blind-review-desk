@@ -159,7 +159,7 @@ describe('draft, heartbeat and release', () => {
     );
 
     expect(refused.status).toBe(422);
-    expect(refused.details.map((detail) => detail.field)).toEqual(['scores.77', 'scores.1.value']);
+    expect(refused.details.map((detail) => detail.field)).toEqual(['scores.1.value', 'scores.77']);
   });
 
   it('extends the lease on a heartbeat', async () => {
@@ -253,14 +253,25 @@ describe('submit', () => {
     signInAs(RITA);
     const { id } = await claim();
 
+    // As the backend: what is wrong with the shape of the body is reported first...
+    const malformed = await failure(
+      api.post(`/assignments/${id}/submit`, {
+        scores: { '1': { value: 6, rationale: '' }, '2': { value: null, rationale: '' } },
+        comment: 'c'.repeat(4001),
+      }),
+    );
+    expect(malformed).toMatchObject({ status: 422, code: 'validation_failed' });
+    expect(malformed.details.map((detail) => detail.field)).toEqual(['scores.2.value', 'comment']);
+
+    // ...and a well-formed review is then held against the rubric, in its order.
     const refused = await failure(
       api.post(`/assignments/${id}/submit`, {
         scores: {
           '1': { value: 6, rationale: '' },
-          '2': { value: null, rationale: '' },
           '4': { value: 2, rationale: '   ' },
+          '77': { value: 1, rationale: '' },
         },
-        comment: 'c'.repeat(4001),
+        comment: '',
       }),
     );
 
@@ -270,7 +281,7 @@ describe('submit', () => {
       'scores.2.value',
       'scores.3.value',
       'scores.4.rationale',
-      'comment',
+      'scores.77',
     ]);
     expect((await fetchAssignment(id)).status).toBe('claimed');
   });
