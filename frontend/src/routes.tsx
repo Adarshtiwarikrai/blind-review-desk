@@ -12,6 +12,7 @@ import { ProjectLayout } from './features/projects/ProjectLayout';
 import { ProjectOverviewPage } from './features/projects/ProjectOverviewPage';
 import { ProjectSettingsPage } from './features/projects/ProjectSettingsPage';
 import { ProjectsPage } from './features/projects/ProjectsPage';
+import { ReviewDetailPage } from './features/review/ReviewDetailPage';
 import { ReviewHomePage } from './features/review/ReviewHomePage';
 import { ReviewWorkspacePage } from './features/review/ReviewWorkspacePage';
 import { RubricPage } from './features/rubric/RubricPage';
@@ -35,6 +36,7 @@ export const routes: RouteObject[] = [
               { index: true, element: <ProjectOverviewPage /> },
               { path: 'review', element: <ReviewHomePage /> },
               { path: 'review/work', element: <ReviewWorkspacePage /> },
+              { path: 'review/history/:assignmentId', element: <ReviewDetailPage /> },
               { path: 'rubric', element: <RubricPage /> },
               { path: 'items', element: <ItemsPage /> },
               { path: 'imports', element: <ImportsPage /> },

@@ -1,7 +1,8 @@
 import type { Assignment } from '../../api/types';
 import { Button } from '../../components/Button';
-import { inOrder, optionText, scaleOptions, scoreOf, type ReviewDraft } from './draft';
+import type { ReviewDraft } from './draft';
 import styles from './LeftOverEntries.module.css';
+import { ScoreList } from './ScoreList';
 
 export interface LeftOver {
   /** The assignment whose lease ran out. */
@@ -29,29 +30,7 @@ export function LeftOverEntries({ leftOver, onDismiss }: LeftOverEntriesProps) {
         <strong>Item {name} could not be claimed again:</strong> it is no longer open to you. This
         is what you had entered for it.
       </p>
-      <dl className={styles.entries}>
-        {inOrder(assignment.criteria).map((criterion) => {
-          const score = scoreOf(draft, criterion);
-          const option = scaleOptions(criterion).find(({ value }) => value === score.value);
-          return (
-            <div key={criterion.id}>
-              <dt>{criterion.title}</dt>
-              <dd>
-                {option ? optionText(criterion, option) : 'No value'}
-                {score.rationale.trim() !== '' && (
-                  <span className={styles.text}> — {score.rationale}</span>
-                )}
-              </dd>
-            </div>
-          );
-        })}
-        {draft.comment.trim() !== '' && (
-          <div>
-            <dt>Overall comment</dt>
-            <dd className={styles.text}>{draft.comment}</dd>
-          </div>
-        )}
-      </dl>
+      <ScoreList criteria={assignment.criteria} scores={draft} />
       <div>
         <Button size="sm" onClick={onDismiss}>
           Discard these entries

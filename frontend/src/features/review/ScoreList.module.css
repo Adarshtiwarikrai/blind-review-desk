@@ -1,0 +1,29 @@
+.scores {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.score {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.score dt {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
+.score dd {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.value {
+  font-variant-numeric: tabular-nums;
+}
+
+.text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--color-text-muted);
+}

@@ -1,0 +1,30 @@
+.page {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.panes {
+  display: grid;
+  gap: var(--space-5);
+  align-items: start;
+}
+
+@media (min-width: 900px) {
+  .panes {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.scores {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.heading {
+  font-size: var(--text-lg);
+}
+
+.when {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}

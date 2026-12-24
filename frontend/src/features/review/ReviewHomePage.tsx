@@ -11,6 +11,7 @@ import { PageHeading } from '../../components/PageHeading';
 import { ROLE_LABEL } from '../projects/labels';
 import { useProjectContext } from '../projects/ProjectLayout';
 import { canReview } from './access';
+import { ReviewHistory } from './ReviewHistory';
 import styles from './ReviewHomePage.module.css';
 
 /** Where a reviewer starts: what is waiting for them, and the way into the workspace. */
@@ -57,6 +58,7 @@ function ReviewerHome({ project }: { project: Project }) {
         <Alert tone="info">This project is archived. No more items are handed out.</Alert>
       )}
       <Queue project={project} />
+      <ReviewHistory project={project} />
     </>
   );
 }

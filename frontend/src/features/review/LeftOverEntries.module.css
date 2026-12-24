@@ -7,17 +7,3 @@
   background: var(--color-warning-bg);
   font-size: var(--text-sm);
 }
-
-.entries {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.entries dt {
-  font-weight: var(--weight-bold);
-}
-
-.text {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}

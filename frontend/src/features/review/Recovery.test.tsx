@@ -211,9 +211,7 @@ describe('a lease that expired', () => {
     const kept = screen.getByRole('region', { name: 'Your entries for item sum-0007' });
     expect(kept).toHaveTextContent('Item sum-0007 could not be claimed again');
     expect(kept).toHaveTextContent('Accuracy4');
-    expect(kept).toHaveTextContent(
-      'Overall verdictNeeds edits — Two claims are not in the article.',
-    );
+    expect(kept).toHaveTextContent('Overall verdictNeeds editsTwo claims are not in the article.');
     expect(kept).toHaveTextContent('Overall commentChecked against the source.');
     // The new item starts clean: the other item's entries are shown, not applied.
     expect(screen.getByText('0 of 4 scored')).toBeInTheDocument();
