@@ -167,10 +167,13 @@ describe('lease end', () => {
     setVisibility('hidden');
 
     await advance(30 * MINUTE + 1000);
-    const alert = await settle(() => screen.getByRole('alert'));
+    const dialog = await settle(() =>
+      screen.getByRole('dialog', { name: 'Your time on this item ran out' }),
+    );
 
-    expect(alert).toHaveTextContent('Your time on this item has run out');
-    expect(alert).toHaveTextContent('What you entered is kept in this browser.');
+    expect(dialog).toHaveTextContent('Nothing you entered is lost.');
+    await user.keyboard('{Escape}');
+    expect(screen.getByText(/What you entered is kept, but it cannot be saved/)).toBeVisible();
     expect(timeLeft()).toHaveTextContent('none');
     expect(heartbeats()).toHaveLength(1);
     expect(
@@ -202,6 +205,6 @@ describe('lease end', () => {
 
     expect(heartbeats()).toHaveLength(1);
     expect(timeLeft()).toHaveTextContent('45:00');
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

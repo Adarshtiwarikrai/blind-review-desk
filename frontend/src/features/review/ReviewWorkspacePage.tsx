@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -11,8 +11,12 @@ import { ErrorState } from '../../components/ErrorState';
 import { LoadingState } from '../../components/LoadingState';
 import { PageHeading } from '../../components/PageHeading';
 import { useToast } from '../../components/Toast';
+import { useCurrentUser } from '../auth/CurrentUser';
 import { useProjectContext } from '../projects/ProjectLayout';
 import { canReview } from './access';
+import type { ReviewDraft } from './draft';
+import { backupKey, clearBackup } from './draftBackup';
+import { LeftOverEntries, type LeftOver } from './LeftOverEntries';
 import { Workspace } from './Workspace';
 import styles from './Workspace.module.css';
 
@@ -46,8 +50,11 @@ function ClaimedItem({ project }: { project: Project }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const showToast = useToast();
+  const user = useCurrentUser();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const assignment = claim.data;
+  // Entries for an item whose lease ran out and that could not be claimed again.
+  const [leftOver, setLeftOver] = useState<LeftOver | null>(null);
 
   function onSubmitted(submitted: Assignment) {
     showToast({ tone: 'success', message: `Review of ${submitted.item.external_id} submitted.` });
@@ -63,6 +70,33 @@ function ClaimedItem({ project }: { project: Project }) {
     // Not straight on to "the next item": the queue offers the best open item first, and that
     // is very likely the one just given back.
     navigate(queuePath(project));
+  }
+
+  function onAlreadySubmitted(submitted: Assignment) {
+    showToast({
+      tone: 'success',
+      message: `Your review of ${submitted.item.external_id} was already submitted.`,
+    });
+    void queryClient.resetQueries({ queryKey: assignmentKeys.current(project.id) });
+  }
+
+  /**
+   * Claim after an expired lease. The queue decides what comes back: usually the same item
+   * (the workspace stays as it is, under a new assignment), but another reviewer may have
+   * taken its slot meanwhile. Then the entries cannot be submitted, and are shown beside
+   * whatever the claim returned so the reviewer still has their text.
+   */
+  async function claimAgain(expired: Assignment, draft: ReviewDraft) {
+    const { data: next } = await claim.refetch({ throwOnError: true });
+    const sameItem = next?.item.id === expired.item.id;
+    if (!sameItem) setLeftOver({ assignment: expired, draft });
+    return sameItem;
+  }
+
+  function discardLeftOver(entries: LeftOver) {
+    clearBackup(backupKey(user.id, entries.assignment.item.id));
+    setLeftOver(null);
+    headingRef.current?.focus();
   }
 
   // What the page shows changes without a navigation (next item, empty queue). If that took
@@ -103,6 +137,10 @@ function ClaimedItem({ project }: { project: Project }) {
         {assignment ? `Item ${assignment.item.external_id} is ready to review.` : ''}
       </p>
 
+      {leftOver !== null && (
+        <LeftOverEntries leftOver={leftOver} onDismiss={() => discardLeftOver(leftOver)} />
+      )}
+
       {assignment === undefined ? (
         claim.isPending ? (
           <LoadingState label="Finding your next item…" />
@@ -131,6 +169,9 @@ function ClaimedItem({ project }: { project: Project }) {
           assignment={assignment}
           onSubmitted={onSubmitted}
           onSkipped={onSkipped}
+          onAlreadySubmitted={onAlreadySubmitted}
+          onClaimAgain={claimAgain}
+          onLeave={() => navigate(queuePath(project))}
         />
       )}
     </section>

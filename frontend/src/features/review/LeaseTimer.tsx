@@ -34,9 +34,15 @@ function clock(ms: number): string {
  */
 export function LeaseTimer({ expiresAt, ended, extending, onExtend, onElapsed }: LeaseTimerProps) {
   const labelId = useId();
-  const [now, setNow] = useState(() => Date.now());
+  const [clockState, setClockState] = useState(() => ({ now: Date.now(), expiresAt }));
+  // A new end of the lease is measured from now, not from the last tick up to a second ago.
+  if (clockState.expiresAt !== expiresAt) setClockState({ now: Date.now(), expiresAt });
+  const now = clockState.expiresAt === expiresAt ? clockState.now : Date.now();
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    const timer = window.setInterval(
+      () => setClockState((current) => ({ ...current, now: Date.now() })),
+      1000,
+    );
     return () => window.clearInterval(timer);
   }, []);
 

@@ -1,7 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 
 import { isApiError, type ApiError } from '../../api/errors';
-import { useReleaseAssignment, useSubmitAssignment } from '../../api/hooks/assignments';
+import {
+  ASSIGNMENT_CLOSED,
+  fetchAssignment,
+  useReleaseAssignment,
+  useSubmitAssignment,
+} from '../../api/hooks/assignments';
 import type { Assignment, Criterion, DraftScore, Project } from '../../api/types';
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
@@ -33,6 +38,7 @@ import {
 } from './draft';
 import { backupKey, clearBackup, readBackup, writeBackup } from './draftBackup';
 import { ItemPane } from './ItemPane';
+import { LeaseExpiredDialog } from './LeaseExpiredDialog';
 import { LeaseTimer } from './LeaseTimer';
 import { SaveStatus } from './SaveStatus';
 import { ShortcutHelpDialog } from './ShortcutHelpDialog';
@@ -48,13 +54,31 @@ interface WorkspaceProps {
   onSubmitted: (assignment: Assignment) => void;
   /** The item went back to the queue at the reviewer's request. */
   onSkipped: (assignment: Assignment) => void;
+  /** The API says this review is in already (submitted from another tab). */
+  onAlreadySubmitted: (assignment: Assignment) => void;
+  /**
+   * The lease ran out and the reviewer wants the item back. Resolves when a claim was answered:
+   * `true` when it handed out this item again, `false` for another item or none (the page deals
+   * with those). Rejects when the claim failed.
+   */
+  onClaimAgain: (assignment: Assignment, draft: ReviewDraft) => Promise<boolean>;
+  /** The reviewer leaves an expired review for the queue page. */
+  onLeave: () => void;
 }
 
 /**
  * The review of one item: the item on the left, the rubric on the right (one column under
  * 900 px). It is mounted once per item, so everything typed lives here until it is submitted.
  */
-export function Workspace({ project, assignment, onSubmitted, onSkipped }: WorkspaceProps) {
+export function Workspace({
+  project,
+  assignment,
+  onSubmitted,
+  onSkipped,
+  onAlreadySubmitted,
+  onClaimAgain,
+  onLeave,
+}: WorkspaceProps) {
   const criteria = useMemo(() => inOrder(assignment.criteria), [assignment.criteria]);
   const user = useCurrentUser();
   const showToast = useToast();
@@ -76,6 +100,11 @@ export function Workspace({ project, assignment, onSubmitted, onSkipped }: Works
   const [formError, setFormError] = useState<string | null>(null);
   // The lease on the item is over: nothing more can be saved to this assignment.
   const [leaseEnded, setLeaseEnded] = useState(false);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [claim, setClaim] = useState<{ pending: boolean; error: unknown }>({
+    pending: false,
+    error: null,
+  });
   // The criterion the number keys act on. It follows focus, and `j`/`k` move it.
   const [activeIndex, setActiveIndex] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -87,13 +116,55 @@ export function Workspace({ project, assignment, onSubmitted, onSkipped }: Works
   const submit = useSubmitAssignment(project.id);
   const release = useReleaseAssignment(project.id);
 
-  /** A 409 from any call on the assignment: the item is no longer the reviewer's. */
-  function onAssignmentRefused() {
+  /**
+   * A 409 from any call on the assignment: the item is no longer the reviewer's. Saving stops,
+   * everything entered so far (saved or not) is copied to this browser, so that a later claim
+   * of the item starts from it, and the recovery dialog explains what happened.
+   */
+  function onAssignmentRefused(error?: ApiError) {
     if (finished.current) return;
     autosave.stop();
-    // Everything entered so far, saved or not: a later claim of this item starts from it.
     writeBackup(storageKey, draftRef.current);
-    setLeaseEnded(true);
+    const explain = () => {
+      if (finished.current) return;
+      setHelpOpen(false);
+      setConfirmingSkip(false);
+      setLeaseEnded(true);
+      setRecoveryOpen(true);
+    };
+    if (error?.code !== ASSIGNMENT_CLOSED) return explain();
+    // "Closed" does not say how. Expired (or given back) is the same story as a lease that ran
+    // out; submitted means this review went in from somewhere else and there is nothing to redo.
+    fetchAssignment(assignment.id).then((current) => {
+      if (current.status !== 'submitted') return explain();
+      if (finished.current) return;
+      finished.current = true;
+      clearBackup(storageKey);
+      onAlreadySubmitted(assignment);
+    }, explain);
+  }
+
+  function claimAgain() {
+    if (claim.pending) return;
+    setClaim({ pending: true, error: null });
+    onClaimAgain(assignment, draftRef.current).then(
+      (sameItem) => {
+        setClaim({ pending: false, error: null });
+        // Another item, or none: the page replaces this workspace and shows the entries itself.
+        if (!sameItem) return;
+        setLeaseEnded(false);
+        setRecoveryOpen(false);
+        setFormError(null);
+        // The entries on this page are the draft of the new assignment (`useDraftAutosave`
+        // moves over to it and saves them at once).
+        autosave.resume();
+        showToast({
+          tone: 'success',
+          message: 'You have the item again. What you had entered is still here.',
+        });
+      },
+      (error: unknown) => setClaim({ pending: false, error }),
+    );
   }
 
   /** Put the `details` of a 422 on their fields; what has no field goes above the buttons. */
@@ -112,7 +183,7 @@ export function Workspace({ project, assignment, onSubmitted, onSkipped }: Works
     saved,
     backupKey: storageKey,
     onRefused: (error) => {
-      if (error.status === 409) onAssignmentRefused();
+      if (error.status === 409) onAssignmentRefused(error);
       // Focus stays where the reviewer is typing: the message appears on the field instead.
       else if (!finished.current) showServerErrors(error, 'The draft was not saved:', false);
     },
@@ -193,7 +264,7 @@ export function Workspace({ project, assignment, onSubmitted, onSkipped }: Works
   function submitReview() {
     if (submit.isPending || release.isPending || finished.current) return;
     if (leaseEnded) {
-      setFormError('Not submitted: your time on this item has run out.');
+      setRecoveryOpen(true);
       return;
     }
     const found = validateDraft(draft, criteria);
@@ -219,7 +290,7 @@ export function Workspace({ project, assignment, onSubmitted, onSkipped }: Works
         },
         onError: (error) => {
           if (isApiError(error) && error.status === 409) {
-            onAssignmentRefused();
+            onAssignmentRefused(error);
             return;
           }
           autosave.resume();
@@ -318,9 +389,14 @@ export function Workspace({ project, assignment, onSubmitted, onSkipped }: Works
           onElapsed={() => void confirmLeaseEnd()}
         />
         {leaseEnded && (
-          <Alert tone="error" role="alert">
-            Your time on this item has run out, so it went back to the queue. What you entered is
-            kept in this browser.
+          <Alert tone="warning" className={styles.expired}>
+            <span>
+              Your time on this item ran out. What you entered is kept, but it cannot be saved or
+              submitted until you claim the item again.
+            </span>
+            <Button size="sm" loading={claim.pending} onClick={claimAgain}>
+              Claim again
+            </Button>
           </Alert>
         )}
         {restored !== null && (
@@ -392,6 +468,14 @@ export function Workspace({ project, assignment, onSubmitted, onSkipped }: Works
         </div>
       </form>
       <ShortcutHelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <LeaseExpiredDialog
+        open={recoveryOpen}
+        claiming={claim.pending}
+        error={claim.error}
+        onClaimAgain={claimAgain}
+        onLeave={onLeave}
+        onClose={() => setRecoveryOpen(false)}
+      />
       <ConfirmDialog
         open={confirmingSkip}
         title="Skip this item?"
