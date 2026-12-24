@@ -214,22 +214,26 @@ interface ItemDetail extends Omit<ItemSummary, 'prompt_preview'> { prompt: strin
 | Draft body | `{scores: {"<criterion_id>": {value: int or null, rationale: string}}, comment: string}`. Every part is optional (`{}` clears the draft); each PUT replaces the whole stored draft. `value` must be a JSON integer (not `"3"`, `3.0` or `true`) on the criterion's scale, or null. At most 50 scores, rationale 2000 characters, comment 4000 |
 | Draft and the lease | saving a draft does **not** extend the lease; only the heartbeat does |
 | Submit body | `{scores: {"<criterion_id>": {value: int, rationale: string}}, comment: string}`; `scores` is required, `comment` defaults to `""` |
+| Trimming on submit | rationales and the comment are trimmed first; limits and "required" apply to the trimmed text, and the trimmed text is stored. A draft is stored as typed |
 | Submit validation (422 `details[].field`) | `scores.<criterion_id>.value` with "is required" or "must be a whole number from A to B"; `scores.<criterion_id>.rationale` with "is required" (blank counts as missing when the criterion requires one); `scores.<key>` with "no such criterion". One entry per problem, in rubric order, then unknown keys. The same field names are used by the draft |
-| What is checked first on submit | the body's shape (422), then the assignment and its lease (404, 403, 409), then the content against the rubric (422). A well-formed body on an expired lease is 409, not 422 |
+| What is checked first, on every write | the body's shape (422), then the assignment and membership (404, 403), then whether the project is archived (409 `project_archived`), then the lease (409), then the content against the rubric (422). A well-formed body on an expired lease is 409, not 422 |
 | Lease boundary | a lease is expired when `lease_expires_at < now`; at exactly `lease_expires_at` it is still valid |
 | Any write after the lease passed | 409 `lease_expired` for draft, heartbeat, release and submit, whether or not another reviewer has reclaimed the slot yet. A heartbeat never revives a lease that has passed |
 | Any write on a closed assignment | 409 `assignment_closed` (submitted or released). A second submit of the same assignment is therefore 409, and the first one's scores stand |
 | Heartbeat | sets `lease_expires_at = now + lease_minutes` using the project's current `lease_minutes`; changes nothing else |
 | After submit | the submitted scores stay readable in `draft.scores` of the assignment (rationales trimmed), `status` is `submitted`, `lease_expires_at` keeps its last value. `duration_seconds` is whole seconds from `claimed_at` to `submitted_at` |
-| Work in progress when a project is archived | new claims are refused, but an assignment claimed before the archive can still be saved, released and submitted while its lease runs. The spec does not say; refusing would throw away a review in progress |
-| Releasing, then claiming again | **the same reviewer can be handed the item they just released.** The spec's claim query excludes only items the caller has `claimed` or `submitted`. For a "Skip" button this means the skipped item comes straight back unless someone else takes it. Excluding released items is a one-line change to the query plus a migration for the index behind it, and is a product decision for the principal |
-| `GET .../queue/summary` | `{available_to_me, submitted_by_me, active_assignment_id}`. Read-only: it never expires a lease. It looks through lapsed leases instead (a claim whose lease has passed neither blocks its item nor counts as the caller's active assignment), so the numbers match what the next claim will do. `available_to_me` excludes the item the caller is holding and is 0 outside an active project |
-| `GET .../assignments/mine` | `Page<{id, item: {id, external_id}, submitted_at}>`, submitted reviews only, newest first (`submitted_at DESC, id DESC`), `limit` 1..100 default 50. A malformed cursor is 400 `invalid_cursor`. No model label in this list, blind or not |
+| Archived project | read-only (SPEC 3.4.2): draft, heartbeat, release and submit answer 409 `project_archived`, so do `PATCH` of the project and of a criterion. Archiving ends the open claims like a lapsed lease (`expired`, slot back, draft kept and readable). Members can still be changed |
+| Releasing, then claiming again | a released item stays behind every other item for the reviewer who released it (SPEC 3.5.1). When nothing else is left it is handed out again with `skipped_before: true`. An expired lease is not a skip |
+| Claiming an item again after the lease ran out | the new assignment starts from the draft and comment of the expired one, with `draft_recovered: true`, when that draft was not blank. A released assignment's draft is not carried over |
+| A reviewer removed from the project, or given another role | their open claim ends at once like a lapsed lease, and the slot is free for others |
+| Lease time for the client | `lease_seconds_remaining`: whole seconds left on the API's clock, rounded down, 0 when the assignment is not `claimed` or the lease has passed |
+| `GET .../queue/summary` | `{available_to_me, skipped_by_me, submitted_by_me, active_assignment_id}`. Read-only: it never expires a lease. It looks through lapsed leases instead (a claim whose lease has passed neither blocks its item nor counts as the caller's active assignment), so the numbers match what the next claim will do. `available_to_me` excludes the item the caller is holding and is 0 outside an active project; `skipped_by_me` is the part of it the caller released before |
+| `GET .../assignments/mine` | `Page<{id, item: {id, external_id}, submitted_at}>`, submitted reviews only, newest first (`submitted_at DESC, id DESC`), `limit` 1..100 default 25. A malformed cursor is 400 `invalid_cursor`. No model label in this list, blind or not |
 | Blind projects | `item.model_label` is `null` in every assignment response when `blind_model_labels` is true; the field is always present |
 | `stats_version` | incremented by one on every submit (not on draft, heartbeat or release) |
 
 New error codes: `project_not_active` (on claim), `claim_conflict`, `lease_expired`,
-`assignment_closed`.
+`assignment_closed`, `project_archived`.
 
 Shapes, as returned (the frontend guard treats response schemas as closed, so there are no
 extra fields):
@@ -237,12 +241,14 @@ extra fields):
 ```ts
 interface Assignment { id: number; project_id: number;
   status: 'claimed' | 'submitted' | 'released' | 'expired';
-  lease_expires_at: string; claimed_at: string; submitted_at: string | null;
+  lease_expires_at: string; lease_seconds_remaining: number;
+  claimed_at: string; submitted_at: string | null;
+  skipped_before: boolean; draft_recovered: boolean;
   item: { id: number; external_id: string; prompt: string; response: string;
     model_label: string | null; metadata: Record<string, unknown> };
   criteria: Criterion[];
   draft: { scores: Record<string, { value: number | null; rationale: string }>; comment: string } }
-interface QueueSummary { available_to_me: number; submitted_by_me: number;
+interface QueueSummary { available_to_me: number; skipped_by_me: number; submitted_by_me: number;
   active_assignment_id: number | null }
 interface ReviewSummary { id: number; item: { id: number; external_id: string }; submitted_at: string }
 ```
@@ -251,7 +257,9 @@ interface ReviewSummary { id: number; item: { id: number; external_id: string };
 
 Code: `routers/assignments.py`, `routers/queue.py` -> `services/assignments.py`,
 `services/queue.py`, `services/disagreement.py` -> `repos/assignments.py`, `repos/queue.py`.
-No migration was needed: the tables and indexes of section 3.3 were created in Milestone 1.
+The tables and indexes of section 3.3 were created in Milestone 1. The review of Milestone 2
+added three small migrations: `0006` (`assignments.skipped_before`, `ix_assign_item_reviewer`),
+`0007` (`assignments.draft_recovered`) and `0008` (`ix_assign_released`).
 
 ### Claim
 
@@ -264,7 +272,9 @@ No migration was needed: the tables and indexes of section 3.3 were created in M
 2. **Idempotency.** If the caller already holds a claim in the project, return it.
 3. **Pick.** One statement locks the best candidate with `FOR UPDATE OF i SKIP LOCKED`, takes a
    slot (`slots_taken + 1`) and inserts the assignment with
-   `lease_expires_at = now + lease_minutes`:
+   `lease_expires_at = now + lease_minutes`. In the same statement the new assignment gets the
+   draft of the caller's latest earlier assignment of that item, if that one is `expired` and
+   its draft is not blank. The candidate scan:
 
    ```sql
    SELECT i.id FROM items i
@@ -273,6 +283,9 @@ No migration was needed: the tables and indexes of section 3.3 were created in M
      AND NOT EXISTS (SELECT 1 FROM assignments a
                      WHERE a.item_id = i.id AND a.reviewer_id = :reviewer_id
                        AND a.status IN ('claimed', 'submitted'))
+     AND NOT EXISTS (SELECT 1 FROM assignments r          -- not skipped by the caller
+                     WHERE r.item_id = i.id AND r.reviewer_id = :reviewer_id
+                       AND r.status = 'released')
    ORDER BY i.priority DESC, i.id
    LIMIT 1
    FOR UPDATE OF i SKIP LOCKED
@@ -285,7 +298,13 @@ No migration was needed: the tables and indexes of section 3.3 were created in M
    that lock and re-checks the row. It only runs when the fast pick finds nothing, so it costs
    nothing while there is work, and it cannot deadlock: a claimer holds at most one item lock
    and waits for at most one.
-5. The answer is read and the transaction commits.
+5. **Skipped items last.** If there is still no row, the pick runs a third time without the
+   "not skipped by the caller" condition, and the assignment is marked `skipped_before`. So a
+   skipped item is behind every other item for that reviewer, and is never the reason for a
+   204 while it is the only work left.
+6. The project row is read again: if it was archived meanwhile, the claim is rolled back and
+   answered 409 `project_not_active`.
+7. The answer is read and the transaction commits.
 
 The unique indexes `uq_assign_one_active` and `uq_assign_item_reviewer` are the last line of
 defence. They can only fire when the same reviewer claims twice at the same instant; the
@@ -306,31 +325,38 @@ with 50,000 items in the project, after 32 reviewers had submitted about 5,000 r
 (statistics refreshed with `ANALYZE` first, as autovacuum keeps them on a live database):
 
 ```
-Limit  (cost=0.70..1.99 rows=1 width=22) (actual time=0.074..0.075 rows=1 loops=1)
-  Buffers: shared hit=33
-  ->  LockRows  (cost=0.70..20157.06 rows=15615 width=22) (actual time=0.074..0.074 rows=1 loops=1)
-        Buffers: shared hit=33
-        ->  Nested Loop Anti Join  (cost=0.70..20000.91 rows=15615 width=22) (actual time=0.070..0.070 rows=1 loops=1)
-              Buffers: shared hit=32
-              ->  Index Scan using ix_items_claimable on items i  (cost=0.41..13815.22 rows=15663 width=16) (actual time=0.052..0.052 rows=1 loops=1)
-                    Index Cond: (project_id = '21'::smallint)
+Limit  (cost=0.70..2.43 rows=1 width=22) (actual time=0.060..0.063 rows=1 loops=1)
+  Buffers: shared hit=13
+  ->  LockRows  (cost=0.70..27407.66 rows=15796 width=22) (actual time=0.058..0.061 rows=1 loops=1)
+        Buffers: shared hit=13
+        ->  Nested Loop Anti Join  (cost=0.70..27249.70 rows=15796 width=22) (actual time=0.053..0.056 rows=1 loops=1)
+              Buffers: shared hit=12
+              ->  Index Scan using ix_items_claimable on items i  (cost=0.41..21120.68 rows=15845 width=16) (actual time=0.045..0.048 rows=1 loops=1)
+                    Index Cond: (project_id = '34'::smallint)
                     Filter: ((slots_taken < reviews_needed) AND (status = 'open'::item_status))
-                    Buffers: shared hit=30
-              ->  Index Scan using uq_assign_item_reviewer on assignments a  (cost=0.28..0.39 rows=1 width=14) (actual time=0.016..0.016 rows=0 loops=1)
-                    Index Cond: ((item_id = i.id) AND (reviewer_id = '527'::smallint))
-                    Filter: (status = ANY ('{claimed,submitted}'::assignment_status[]))
+                    Buffers: shared hit=10
+              ->  Index Scan using ix_assign_item_reviewer on assignments a  (cost=0.28..0.39 rows=1 width=14) (actual time=0.005..0.005 rows=0 loops=1)
+                    Index Cond: ((item_id = i.id) AND (reviewer_id = '690'::smallint))
+                    Filter: (status = ANY ('{claimed,submitted,released}'::assignment_status[]))
                     Buffers: shared hit=2
 Planning:
-  Buffers: shared hit=137
-Planning Time: 0.708 ms
-Execution Time: 0.101 ms
+  Buffers: shared hit=123
+Planning Time: 0.769 ms
+Execution Time: 0.121 ms
 ```
 
 An Index Scan on `ix_items_claimable`, no Seq Scan, no sort (the index order is the queue
-order), 0.1 ms, 33 buffers out of a 50,000-row table. The `Filter` line repeats the index
+order), 0.12 ms, 13 buffers out of a 50,000-row table. The `Filter` line repeats the index
 predicate because the rows are locked (`LockRows`): PostgreSQL re-checks the predicate on a
-row that changed while it waited. It removes no rows. The "already reviewed by me" check is
-one probe of `uq_assign_item_reviewer` per candidate.
+row that changed while it waited. It removes no rows. "Already reviewed or skipped by me" is
+one probe of `ix_assign_item_reviewer` per candidate (the two `NOT EXISTS` of the query are
+one anti join in the plan).
+
+**What `s` costs, measured.** In the one-client run of the benchmark a single reviewer submits
+605 reviews of items that need two, so every leading entry of the index is an item they have
+already reviewed. The same plan then read 606 index entries before it found a row: 1.2 ms and
+2,785 buffers, about 2 microseconds per skipped item. That is the worst case the statement
+describes, and it ends when a second reviewer completes those items and they leave the index.
 
 One caveat found while measuring: straight after a bulk import, before the first `ANALYZE`,
 the planner believes `assignments` is empty and reads the caller's assignments once into
@@ -350,6 +376,8 @@ project row**. Nothing takes them in another order, so no cycle of waiters can f
 | Submit (or heartbeat, draft, release) against the reclaim of the same lease | both lock the assignment row first. If the holder wins, the row is no longer `claimed` when the reclaim re-checks it, so the slot is not freed. If the reclaim wins, the holder finds `expired` and gets 409 `lease_expired`. The item never has two live claims and a slot is never freed for a review that was accepted |
 | Two claimers reclaim the same lapsed leases | lapsed rows are locked in id order; the second waits, re-checks, finds them `expired` and frees nothing. A slot is never freed twice |
 | Two reviewers submit the last two reviews of an item | the item row lock makes `submitted_count` count one by one; the one that reaches `reviews_needed` computes the disagreement over all stored scores and routes the item |
+| A claim against the archiving of its project | archiving commits the status first and ends the open claims in a second transaction (it could not hold the project row and then lock assignments without breaking the lock order). A claim that read the project before the archive either sees the new status when it re-reads the project before committing and rolls back, or has already inserted its assignment, which the second transaction then ends. No claim outlives the archive |
+| A claim against the removal of the claimer from the project | the removal ends the claim it can see. A claim inserted in the instant after that is left to its lease; the reviewer cannot work on it (404) |
 | Heartbeat after the lease passed | 409 `lease_expired`, even if nobody has reclaimed the slot yet: it could be handed to someone else at any moment |
 
 `tests/api/test_queue_concurrency.py` runs these with real threads on real PostgreSQL through a
@@ -366,8 +394,9 @@ mechanism it covers is removed.
 `services/disagreement.py` is pure (no database import) and computes with exact fractions,
 so the comparison with the threshold has no floating-point edge:
 
-- nominal criterion: `1 - (largest group / raters)`;
-- ordinal criterion: mean absolute pairwise difference divided by `scale_max - scale_min`;
+- nominal criterion: the fraction of rater pairs that chose different values;
+- ordinal criterion: the mean over rater pairs of the squared difference, each difference
+  divided by `scale_max - scale_min` first;
 - item: weighted mean over criteria (weights from the rubric), rounded half-up to 4 decimals
   and stored in `items.disagreement`;
 - the item needs adjudication when the rounded value is greater than the project's
@@ -380,7 +409,11 @@ row lock, over the scores read through `ix_scores_agreement`.
 
 ### Queue summary and history
 
-The summary is three index-backed queries and writes nothing. The history is a keyset walk of
+The summary is four queries and writes nothing. Three are index lookups. The fourth,
+`available_to_me`, counts the items a claim could hand the caller, and a count reads every row
+it counts: about 17 ms on a project with 50,000 claimable items (measured alone, see
+Benchmark), where the claim that takes one of them needs 0.1 ms. `skipped_by_me` starts from
+the caller's released assignments (`ix_assign_released`), not from the items. The history is a keyset walk of
 `ix_assign_history` (`reviewer_id, project_id, submitted_at DESC, id DESC`) with the cursor
 `(submitted_at, id)`. Tests assert that the number of statements behind a claim, an assignment
 read, a submit, the summary and a history page does not grow with the amount of data.
@@ -388,67 +421,104 @@ read, a submit, the summary and a history page does not grow with the amount of 
 ## Benchmark
 
 `backend/scripts/bench.py` seeds a throw-away project with 50,000 items (2 reviews each, 4
-criteria) and 32 reviewers with signed-in sessions, starts API servers of its own, lets 32
-HTTP clients claim and submit in a loop with no think time, and reports the latency of the
-claim requests (request sent to response read; submits are not timed). It prints the plan
-above, fails if the plan does not use `ix_items_claimable`, checks afterwards that no item is
+criteria) and 32 reviewers with signed-in sessions, starts API servers of its own, lets HTTP
+clients claim and submit in a loop with no think time, and reports:
+
+- the plan and execution time of the claim's candidate scan;
+- the latency of the claim requests as a client sees it (request sent to response read);
+- what the database did, from PostgreSQL's own counters (`pg_stat_database`, per request):
+  time executing SQL, time sitting idle inside an open transaction (waiting for the
+  application), and how many transactions were committed and rolled back.
+
+It fails if the plan does not use `ix_items_claimable`, checks afterwards that no item is
 over-assigned and no (item, reviewer) pair repeats, and deletes everything it created.
 
 ```
-docker compose exec api uv run python scripts/bench.py             # 8 servers, 32 clients, 150 claims each
-docker compose exec api uv run python scripts/bench.py --servers 4
+docker compose run --rm api uv run python scripts/bench.py                                   # 8 servers, 32 clients, 150 claims each
+docker compose run --rm api uv run python scripts/bench.py --servers 1 --clients 1 --claims 600
+docker compose run --rm api uv run python scripts/bench.py --reads 2                         # two GET queue/summary per cycle
 ```
 
-Measured on the development machine (Apple silicon laptop, Docker Desktop VM with 10 CPUs and
-7.7 GiB, PostgreSQL 16.16 in a second container, everything on the one machine including the
-load generator; another agent's builds were running on the same machine for part of the time,
-load average 3 to 9). 4,800 claims per run:
+### Results
 
-| API processes | Clients | p50 | p95 | p99 | Target p95 <= 50 ms |
-|---|---|---|---|---|---|
-| 8 | 32 | 29.0 ms | 43.8 ms | 53.8 ms | met |
-| 8 | 32 (second run) | 28.1 ms | 42.4 ms | 51.2 ms | met |
-| 8 | 32 (third run) | 26.6 ms | 40.6 ms | 50.0 ms | met |
-| 4 | 32 | 55.0 ms | 76.6 ms | 89.0 ms | **missed** |
-| 1 | 32 | 142.3 ms | 246.7 ms | 349.8 ms | **missed** |
-| 1 | 1 | 4.5 ms | 7.0 ms | 10.7 ms | met |
+Measured on 2026-12-24 on the release code, on the development machine: an Apple silicon
+laptop, Docker Desktop VM with 10 CPUs and 7.7 GiB, PostgreSQL 16.16 in a second container,
+API servers, load generator and database all on that one machine. **The machine was not
+idle.** Other work was running on it the whole day; the 1-minute load average at the end of
+each run is in the table, and the runs are listed in the order they were taken.
 
-Read these with care:
+| API processes | Clients | Claims | p50 | p95 | p99 | Database executing, per request | Idle in transaction, per request | Load average |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 1 | 600 | 5.4 ms | 9.3 ms | 11.0 ms | 1.6 ms | 2.1 ms | 2.4 |
+| 8 | 32 | 4,800 | 33.0 ms | 51.6 ms | 72.5 ms | 16.4 ms | 18.5 ms | 6.4 |
+| 4 | 32 | 4,800 | 67.0 ms | 98.1 ms | 146.9 ms | 8.3 ms | 41.5 ms | 8.7 |
+| 1 | 32 | 4,800 | 155.4 ms | 246.4 ms | 318.2 ms | 4.4 ms | 63.4 ms | 3.8 |
+| 8 | 32 | 4,800 | 31.3 ms | 48.0 ms | 57.2 ms | 18.4 ms | 17.2 ms | 7.0 |
+| 8 | 32 | 4,800 | 33.4 ms | 55.9 ms | 95.3 ms | 19.6 ms | 19.1 ms | 14.1 |
+| 1 | 1 | 600 | 4.4 ms | 5.7 ms | 9.4 ms | 0.9 ms | 2.1 ms | 8.8 |
 
-- **The target is met only with 8 API processes on this machine, and not by a wide margin.**
-  With 4 it is missed, and the single-process development server of `docker-compose.yml`
-  misses it by a factor of five.
-- **The database is not what limits it.** The pick takes 0.1 ms. During a run the database
-  sessions were almost always idle, waiting for the application; lock waits averaged under one
-  session. The time goes to Python: a claim is about a dozen statements, each a round trip
-  with ORM and Pydantic work in between, and one process runs one of them at a time (the
-  GIL). With 32 clients and no think time, latency is close to
-  `clients / processes x service time`. One client alone sees 4.5 ms.
-- 32 clients with no think time is far more pressure than 32 human reviewers produce: a person
-  claims a few times a minute, not thirty times a second.
-- The numbers are from one laptop under varying load and are only comparable with numbers
-  taken the same way on the same machine.
+The candidate scan itself took 0.12 to 0.17 ms in the 32-reviewer runs.
 
-Two things the investigation changed:
+Against the targets of the spec (Milestone 2, acceptance 5):
 
-- `uvicorn --workers N` did not spread the load. The clients keep their connections open, and
-  all 32 were accepted by the same worker process (one worker at 135% CPU, seven idle), so the
-  first measurements were of a single process whatever N was: p95 284 ms with 4 workers,
-  160 ms with 16. The benchmark now starts N single-process servers and spreads the clients
-  round-robin, as a load balancer does. A deployment needs the same: several processes behind
-  a proxy that balances connections.
-- Claim and heartbeat used to commit and then read their answer, which opened a second
-  transaction that ended in ROLLBACK when the session closed. psycopg forgets a connection's
-  prepared statements on every ROLLBACK, so every statement was parsed and planned again.
-  Reading the answer before the commit took p95 with 8 processes from about 50 ms (47.8 and
-  53.3 ms in two runs) to the 41 to 44 ms in the table. A test pins one committed transaction
-  per claim, heartbeat and submit.
+| Target | Result |
+|---|---|
+| The scan uses `ix_items_claimable` only and executes in <= 1 ms (32 reviewers) | **met** in every run: 0.12 to 0.17 ms |
+| One process, one client: claim p95 <= 15 ms | **met**: 9.3 and 5.7 ms here, 3.4 and 3.9 ms in two earlier runs the same day |
+| 8 processes, 32 clients, no think time: claim p95 <= 50 ms on an idle machine | **not demonstrated.** 48.0, 51.6 and 55.9 ms above; across the nine runs of this configuration taken that day on unchanged code, p95 ranged from 31.7 to 65.5 ms, at load averages between 5 and 17. An idle machine was not available, so the target is neither confirmed nor refuted. The builder's runs earlier (load average 3 to 9) gave 40.6 to 43.8 ms |
 
-Known and not changed here, because it is Milestone 1 code shared by every endpoint: each GET
-still ends in a ROLLBACK (`get_db` closes the session), so in a mixed workload the prepared
-statements of a connection are still dropped often, and `pool_pre_ping` adds a round trip to
-every request. Ending read-only requests with COMMIT, and fetching the session, membership
-and project in one query, are the next things to try if claim latency matters more.
+### Where the time goes
+
+- **One claim costs about 5 ms, of which the database executes for about 1 ms.** The rest is
+  Python: authentication, about a dozen statements each with ORM and Pydantic work around
+  it, and serialising the answer. For about 2 ms per request the database holds a
+  transaction open and waits for the application to send the next statement.
+- **Under contention the application is the queue.** One process runs one request at a time,
+  so with 32 clients and no think time latency is close to `clients / processes x service
+  time`: halving the processes doubles it (p50 33, 67, 155 ms for 8, 4 and 1 processes), while
+  the database's executing time per request *falls* (16, 8, 4 ms), because fewer requests
+  reach it at once. With one process the database is executing for 3% of the request's
+  time. The single-process development server of `docker-compose.yml` is that last row.
+- **With 8 processes the database's share rises to about a third**, and most of that is not
+  the query: 32 sessions on a 10-CPU virtual machine that also runs 8 Python processes and
+  the load generator wait for a CPU and for each other's row locks, and PostgreSQL counts
+  that waiting as executing. The scan is still 0.12 ms.
+- 32 clients with no think time is far more pressure than 32 human reviewers produce: a
+  person claims a few times a minute, not thirty times a second.
+- These are numbers from one busy laptop. They are comparable with each other only loosely
+  (the same code gave p95 48 and 56 ms twenty minutes apart) and with other machines not at
+  all.
+
+### What was tried, and what it changed
+
+| Change | Measured | Kept |
+|---|---|---|
+| Queue summary: count the skipped items from the caller's released assignments (`ix_assign_released`), not by probing every available item | The summary's statements went from 46 ms to 17 ms on the 50,000-item project (measured alone, repeated 7 times). With two summary reads per cycle, 32 clients and 8 processes, the database's executing time per request went from 415 ms (one run) to 75 to 103 ms (three runs); claim p95 in that mixed run is too noisy to show it (179 ms before; 93, 134 and 186 ms after) | yes |
+| End read-only requests with COMMIT instead of ROLLBACK (`get_db`) | Three configurations, two rounds, interleaved with the unchanged code. One client: p95 8.2 and 7.8 ms against 8.0 and 12.7. 8 processes: 59.7 and 66.1 ms against 49.1 and 65.5. No difference that exceeds the spread between two runs of the same code | **no** |
+| The same, plus `pool_pre_ping` off | One client: p95 11.4 and 8.2 ms. 8 processes: 62.3 and 50.9 ms. Again inside the spread. The counters show what the ping is: one extra empty transaction per request (2.00 commits per request with it, 1.00 without) | **no**: it is what keeps the first request after a database restart from failing, and its cost could not be measured |
+| Reading a claim's answer before the commit (the builder's change) | from about 50 ms to 41 to 44 ms p95 in the builder's runs; not re-measured, but the counters confirm what it was for: every claim and submit is one committed transaction and no rollback | yes |
+
+The first two rows were the two things this section used to list as "known and not changed".
+They were worth trying and they are not where the time is. What is left that would move the
+single-claim number is fewer statements per request (session, membership and project in one
+query); what would move the contended number is more processes, or less work per request in
+Python. Neither is needed for a review desk, and both belong to the performance work of
+Milestone 3.
+
+**The queue summary is the expensive read.** `available_to_me` is a count, and a count reads
+what it counts: 17 ms for 50,000 claimable items, against 0.1 ms for the claim. The web app
+asks for it on the reviewer home, not in the review loop. If a project of that size made the
+home page slow, the fix is to stop counting exactly (cap the count, or keep a counter per
+project), which is a product decision.
+
+Two things the builder's investigation found, still true:
+
+- `uvicorn --workers N` does not spread keep-alive connections: all 32 clients were accepted
+  by the same worker. The benchmark therefore starts N single-process servers and spreads the
+  clients round-robin, as a load balancer does. A deployment needs the same: several
+  processes behind a proxy that balances connections.
+- psycopg forgets a connection's prepared statements on a ROLLBACK, which is why a request
+  should not end in one after its work is committed.
 
 ## Imports
 
