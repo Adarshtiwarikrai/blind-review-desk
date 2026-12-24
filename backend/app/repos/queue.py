@@ -20,11 +20,16 @@ _HELD_BY_ME = """
 
 # What a claim could hand out, counted without changing anything. Two disjoint sets: items with
 # a free slot (the claimable index), and items that are full only on paper because a claim on
-# them has lapsed (found from the few lapsed leases, through ix_assign_leases). ``skipped`` is
-# the part of them the caller released before: a claim hands those out last.
+# them has lapsed (found from the few lapsed leases, through ix_assign_leases).
+_LAPSED = """
+    SELECT lapsed.item_id FROM assignments lapsed
+    WHERE lapsed.project_id = :project_id AND lapsed.status = 'claimed'
+      AND lapsed.lease_expires_at < :now
+"""
+
 _AVAILABLE = text(
     f"""
-    WITH available AS (
+    SELECT count(*) FROM (
       SELECT i.id FROM items i
       WHERE i.project_id = :project_id AND i.status = 'open'
         AND i.slots_taken < i.reviews_needed
@@ -33,17 +38,24 @@ _AVAILABLE = text(
       SELECT i.id FROM items i
       WHERE i.project_id = :project_id AND i.status = 'open'
         AND i.slots_taken >= i.reviews_needed
-        AND i.id IN (SELECT lapsed.item_id FROM assignments lapsed
-                     WHERE lapsed.project_id = :project_id AND lapsed.status = 'claimed'
-                       AND lapsed.lease_expires_at < :now)
+        AND i.id IN ({_LAPSED})
         AND NOT EXISTS ({_HELD_BY_ME})
-    )
-    SELECT count(*) AS available,
-           count(*) FILTER (WHERE EXISTS (
-               SELECT 1 FROM assignments released
-               WHERE released.item_id = available.id AND released.reviewer_id = :reviewer_id
-                 AND released.status = 'released')) AS skipped
-    FROM available
+    ) AS available
+    """
+)
+
+# The part of the above the caller released before: a claim hands those out last. Counted from
+# the caller's released assignments (ix_assign_released: a reviewer skips a few items, not
+# thousands), not by asking the question of every available item.
+_SKIPPED = text(
+    f"""
+    SELECT count(*) FROM items i
+    WHERE i.project_id = :project_id AND i.status = 'open'
+      AND i.id IN (SELECT released.item_id FROM assignments released
+                   WHERE released.reviewer_id = :reviewer_id
+                     AND released.project_id = :project_id AND released.status = 'released')
+      AND (i.slots_taken < i.reviews_needed OR i.id IN ({_LAPSED}))
+      AND NOT EXISTS ({_HELD_BY_ME})
     """
 )
 
@@ -67,10 +79,10 @@ def count_available(
     db: Session, *, project_id: int, reviewer_id: int, now: datetime
 ) -> tuple[int, int]:
     """(items a claim could hand the reviewer now, how many of those they skipped before)."""
-    row = db.execute(
-        _AVAILABLE, {"project_id": project_id, "reviewer_id": reviewer_id, "now": now}
-    ).one()
-    return row.available, row.skipped
+    params = {"project_id": project_id, "reviewer_id": reviewer_id, "now": now}
+    available: int = db.execute(_AVAILABLE, params).scalar_one()
+    skipped: int = db.execute(_SKIPPED, params).scalar_one()
+    return available, skipped
 
 
 def count_submitted(db: Session, *, project_id: int, reviewer_id: int) -> int:

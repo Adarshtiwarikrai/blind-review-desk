@@ -162,6 +162,7 @@ Nominal: `scale_min = 0`, one label per value, labels mandatory.
 - `ix_assign_leases (project_id, lease_expires_at) WHERE status = 'claimed'`.
 - `ix_assign_history (reviewer_id, project_id, submitted_at DESC, id DESC) WHERE status = 'submitted'`.
 - `ix_assign_item_reviewer (item_id, reviewer_id, id)`: every assignment a reviewer had on an item (claim, 3.5.1).
+- `ix_assign_released (reviewer_id, project_id, item_id) WHERE status = 'released'`: the items a reviewer skipped (queue summary).
 
 **scores**: `id`, `assignment_id fk`, `item_id fk`, `criterion_id fk`, `reviewer_id fk users (restrict)`,
 `value smallint not null`, `rationale text default ''`. Unique `(assignment_id, criterion_id)`.
@@ -713,7 +714,11 @@ Until the user administration screen exists, accounts are created through the AP
   2. Lease test: a claim with the clock advanced past the lease returns 409 `lease_expired` on submit, and the item is claimable again by another reviewer; the original reviewer may re-claim it.
   3. Disagreement unit tests cover: identical ratings -> 0; ordinal extremes on a 1..5 scale -> 1; nominal 3-way split -> needs adjudication regardless of threshold; single reviewer -> resolved.
   4. A reviewer fetching an assignment in a blind project receives `model_label: null`; a reviewer fetching another reviewer's assignment gets 404.
-  5. `bench.py` prints claim p50/p95/p99; p95 <= 50 ms on the dev machine at 50,000 items and 32 clients; `EXPLAIN` output committed in `docs/backend.md` shows an Index Scan on `ix_items_claimable`.
+  5. `bench.py` runs at 50,000 items and prints the plan of the claim's candidate scan, claim p50/p95/p99, and what the database did per request (time executing SQL, time idle in a transaction, commits and rollbacks, from `pg_stat_database`), so database time and application time are reported separately. `EXPLAIN` output committed in `docs/backend.md` shows an Index Scan on `ix_items_claimable`. The targets, each with its configuration (everything, load generator included, on the dev machine):
+     - **Database:** the candidate scan uses `ix_items_claimable` only (`bench.py` exits non-zero on another plan) and executes in <= 1 ms in the 32-reviewer run. In the one-client run a single reviewer has reviewed every leading item of the index, which is the worst case for the `s` of the performance statement in 3.5.1; the scan time there is reported without a target.
+     - **One claim:** one API process, one client: claim p95 <= 15 ms.
+     - **Under contention:** 8 API processes, 32 clients with no think time: claim p95 <= 50 ms **on a machine that is doing nothing else**. This configuration measures the machine as much as the code: one Python process serves one request at a time, so latency is about `clients / processes x service time`, and anything else running on the machine takes processes away. `docs/backend.md` must state the load average of every run it reports and must not call this target met on the strength of runs taken on a busy machine. With fewer than 8 processes it is not expected to be met (the single-process development server of `docker-compose.yml` does not meet it).
+     The original wording here was "p95 <= 50 ms on the dev machine at 50,000 items and 32 clients". It did not say how many API processes, and it was measured both met and missed for the same code depending on what else the machine was doing; see the Milestone 2 review.
   6. pytest total >= 110 tests.
 
 **Track B (frontend)**
@@ -742,7 +747,7 @@ Until the user administration screen exists, accounts are created through the AP
   2. Cache test: two consecutive GETs return `cached: false` then `cached: true`; after one more submit the next GET is `cached: false` with a higher `stats_version`.
   3. Adjudication list is ordered by disagreement descending and stable across pages; deciding moves the item to `resolved`, writes `adjudicated` final scores and an audit event; an adjudicator who reviewed the item gets 403 `conflict_of_interest`.
   4. Export of the seeded project returns exactly as many lines as there are resolved items; every line parses as JSON; a reviewer gets 403.
-  5. Bench numbers recorded in `docs/backend.md`: agreement cold <= 1.5 s and warm <= 30 ms at 100,000 scores; items list p95 <= 40 ms; claim p95 unchanged from Milestone 2.
+  5. Bench numbers recorded in `docs/backend.md`: agreement cold <= 1.5 s and warm <= 30 ms at 100,000 scores; items list p95 <= 40 ms; the claim targets of Milestone 2 acceptance 5, measured again the same way.
   6. On the seeded data the noisy reviewer has the lowest `mean_kappa` and the ambiguous nominal criterion has the lowest alpha (asserted in a test).
   7. pytest total >= 150.
 
@@ -779,7 +784,7 @@ exact command and output; a failing item blocks the merge. The clock is injected
 
 1. Backend test count and line coverage (target >= 150 tests, >= 85%; `app/stats` 100%).
 2. Frontend test count (target >= 120) and number of pages covered by an axe assertion.
-3. Claim endpoint latency p50/p95/p99 at 50,000 items with 32 concurrent clients (target p95 <= 50 ms), plus the hardware it ran on.
+3. Claim endpoint latency p50/p95/p99 at 50,000 items, for one client against one API process (target p95 <= 15 ms) and for 32 concurrent clients against 8 API processes (target p95 <= 50 ms on an otherwise idle machine), with the database's share of the time, the hardware and the load average of the machine during the run.
 4. Agreement endpoint time at 100,000 score rows: cold (target <= 1.5 s) and cached (target <= 30 ms).
 5. Items list p95 at 50,000 items, first page and a deep page, to show keyset pagination stays flat (target <= 40 ms both).
 6. Concurrency test result: N reviewers, M items, zero over-assignments, zero duplicates.
