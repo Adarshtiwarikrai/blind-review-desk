@@ -73,6 +73,33 @@ describe('rubricSchema', () => {
     expect(messages([valid({ weight: 0 })])).toHaveProperty('criteria.0.weight');
     expect(messages([valid({ weight: NaN })])).toHaveProperty('criteria.0.weight');
   });
+
+  // The limits below are the API's (M1-D6: the form used to let them through, and the
+  // refusal came back from the server in its own words).
+  it('accepts a weight with two decimals and refuses a third', () => {
+    expect(messages([valid({ weight: 1.25 })])).toEqual({});
+    expect(messages([valid({ weight: 0.1 + 0.2 - 0.3 + 2.05 })])).toEqual({});
+    expect(messages([valid({ weight: 1.255 })])).toEqual({
+      'criteria.0.weight': 'Enter at most 2 decimals.',
+    });
+  });
+
+  it('keeps scale values within what the database stores', () => {
+    expect(messages([valid({ scale_min: 32760, scale_max: 32767 })])).toEqual({});
+    expect(messages([valid({ scale_min: 32765, scale_max: 32770 })])).toEqual({
+      'criteria.0.scale_max': 'Enter a value from -32768 to 32767.',
+    });
+    expect(messages([valid({ scale_min: -40000, scale_max: -39995 })])).toHaveProperty(
+      'criteria.0.scale_min',
+    );
+  });
+
+  it('allows 50 criteria and not 51', () => {
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, index) => valid({ key: `criterion_${index}` }));
+    expect(messages(many(50))).toEqual({});
+    expect(messages(many(51))).toEqual({ criteria: 'A rubric can have at most 50 criteria.' });
+  });
 });
 
 describe('conversion between the API and the form', () => {
