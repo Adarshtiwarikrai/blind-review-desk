@@ -10,6 +10,7 @@ import binascii
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import Query
@@ -73,11 +74,39 @@ def decode_id_cursor(cursor: str | None) -> int | None:
     if cursor is None:
         return None
     (value,) = decode_cursor(cursor, size=1)
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise _invalid_cursor()
-    if not _BIGINT_MIN <= value <= _BIGINT_MAX:
+    if not isinstance(value, int) or not _is_bigint(value):
         raise _invalid_cursor()
     return value
+
+
+def _is_bigint(value: CursorValue) -> bool:
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and _BIGINT_MIN <= value <= _BIGINT_MAX
+    )
+
+
+def encode_time_cursor(moment: datetime, row_id: int) -> str:
+    """The cursor of a list sorted by a timestamp, with the id as the tie-breaker."""
+    return encode_cursor(moment.isoformat(), row_id)
+
+
+def decode_time_cursor(cursor: str | None) -> tuple[datetime, int] | None:
+    """Decode what :func:`encode_time_cursor` made; ``None`` means the first page."""
+    if cursor is None:
+        return None
+    moment, row_id = decode_cursor(cursor, size=2)
+    if not isinstance(moment, str) or not isinstance(row_id, int) or not _is_bigint(row_id):
+        raise _invalid_cursor()
+    try:
+        parsed = datetime.fromisoformat(moment)
+    except ValueError as exc:
+        raise _invalid_cursor() from exc
+    # A naive timestamp would be compared in the server's time zone; ours always carry one.
+    if parsed.tzinfo is None:
+        raise _invalid_cursor()
+    return parsed, row_id
 
 
 @dataclass(frozen=True, slots=True)

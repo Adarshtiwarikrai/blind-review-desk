@@ -15,6 +15,7 @@ import json
 import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -24,10 +25,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.main import API_PREFIX, create_app
-from app.models import Criterion, Project, User
+from app.models import Assignment, Criterion, Project, User
 from tests.conftest import (
     PASSWORD,
     ClientFactory,
+    FakeClock,
     ProjectFactory,
     UserFactory,
     add_criterion,
@@ -84,6 +86,15 @@ VALID_BODIES: dict[tuple[str, str], dict[str, Any]] = {
         "title": "New title",
         "description": "New description.",
     },
+    # `{review_cid}` is replaced by the id of the criterion of the assignment's project.
+    ("put", "/assignments/{aid}/draft"): {
+        "scores": {"{review_cid}": {"value": 3, "rationale": "Mostly right."}},
+        "comment": "Check the date.",
+    },
+    ("post", "/assignments/{aid}/submit"): {
+        "scores": {"{review_cid}": {"value": 3, "rationale": "Mostly right."}},
+        "comment": "One wrong date.",
+    },
 }
 
 
@@ -105,7 +116,17 @@ def _string_paths(schema: dict[str, Any], prefix: tuple[str, ...] = ()) -> set[t
         paths |= _string_paths(schema["items"], (*prefix, "[]"))
     for name, child in schema.get("properties", {}).items():
         paths |= _string_paths(child, (*prefix, name))
+    if isinstance(schema.get("additionalProperties"), dict):
+        paths |= _string_paths(schema["additionalProperties"], (*prefix, "{}"))
     return paths
+
+
+def _schema_path(leaf: tuple[str | int, ...]) -> tuple[str, ...]:
+    """A path into an example body as `_string_paths` names it: list items are ``[]`` and the
+    keys of a free-form object (written as ``{placeholder}`` in the examples) are ``{}``."""
+    return tuple(
+        "[]" if isinstance(part, int) else "{}" if part.startswith("{") else part for part in leaf
+    )
 
 
 def _string_leaves(value: Any, prefix: tuple[str | int, ...] = ()) -> list[tuple[str | int, ...]]:
@@ -168,6 +189,9 @@ class World:
     other: User
     project: Project
     criterion: Criterion
+    # An assignment the client holds, in a second project where they are a reviewer.
+    assignment: Assignment
+    review_criterion: Criterion
 
     def path(self, template: str) -> str:
         return API_PREFIX + template.format(
@@ -176,19 +200,38 @@ class World:
             user_id=self.other.id,
             cid=self.criterion.id,
             iid=1,
+            aid=self.assignment.id,
         )
 
 
 @pytest.fixture
 def world(
-    db: Session, make_user: UserFactory, make_project: ProjectFactory, as_user: ClientFactory
+    db: Session,
+    make_user: UserFactory,
+    make_project: ProjectFactory,
+    as_user: ClientFactory,
+    clock: FakeClock,
 ) -> World:
     admin = make_user(is_admin=True)
     other = make_user()
     project = make_project(admin, reviewers=(other,))
     criterion = add_criterion(db, project)
     add_items(db, project, admin, 2)
-    return World(as_user(admin), admin, other, project, criterion)
+
+    reviewed = make_project(other, status="active", reviewers=(admin,))
+    review_criterion = add_criterion(db, reviewed)
+    (item,) = add_items(db, reviewed, other, 1, slots_taken=1)
+    assignment = Assignment(
+        item_id=item.id,
+        project_id=reviewed.id,
+        reviewer_id=admin.id,
+        status="claimed",
+        claimed_at=clock(),
+        lease_expires_at=clock() + timedelta(hours=1),
+    )
+    db.add(assignment)
+    db.commit()
+    return World(as_user(admin), admin, other, project, criterion, assignment, review_criterion)
 
 
 def test_every_json_body_is_swept() -> None:
@@ -196,10 +239,7 @@ def test_every_json_body_is_swept() -> None:
     operations = _json_body_operations()
     assert set(VALID_BODIES) == set(operations)
     for operation, schema in operations.items():
-        present = {
-            tuple("[]" if isinstance(part, int) else part for part in leaf)
-            for leaf in _string_leaves(VALID_BODIES[operation])
-        }
+        present = {_schema_path(leaf) for leaf in _string_leaves(VALID_BODIES[operation])}
         assert _string_paths(schema) == present, operation
 
 
@@ -210,7 +250,11 @@ def test_nul_in_any_string_of_a_json_body_never_reaches_the_database(
     method, template = operation
     # The members endpoint needs someone who is not a member yet; login needs a real account.
     email = make_user().email
-    body = json.loads(json.dumps(VALID_BODIES[operation]).replace("{email}", email))
+    body = json.loads(
+        json.dumps(VALID_BODIES[operation])
+        .replace("{email}", email)
+        .replace("{review_cid}", str(world.review_criterion.id))
+    )
     leaves = _string_leaves(body)
     assert leaves
 

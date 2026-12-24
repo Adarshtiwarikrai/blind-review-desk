@@ -1,10 +1,18 @@
 import base64
 import json
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from app.errors import ApiError
-from app.pagination import CursorValue, decode_cursor, decode_id_cursor, encode_cursor
+from app.pagination import (
+    CursorValue,
+    decode_cursor,
+    decode_id_cursor,
+    decode_time_cursor,
+    encode_cursor,
+    encode_time_cursor,
+)
 
 
 def _raw(value: object) -> str:
@@ -63,4 +71,44 @@ def test_id_cursor_accepts_every_bigint(value: int) -> None:
 def test_id_cursor_outside_bigint_is_rejected(value: int) -> None:
     with pytest.raises(ApiError) as raised:
         decode_id_cursor(encode_cursor(value))
+    assert (raised.value.status_code, raised.value.code) == (400, "invalid_cursor")
+
+
+@pytest.mark.parametrize(
+    "moment",
+    [
+        datetime(2026, 3, 1, 9, 30, 15, 123456, tzinfo=UTC),
+        datetime(2026, 3, 1, 9, 30, tzinfo=UTC),
+        datetime(2026, 3, 1, 9, 30, tzinfo=timezone(timedelta(hours=5, minutes=30))),
+    ],
+)
+def test_time_cursor_round_trips_to_the_microsecond(moment: datetime) -> None:
+    assert decode_time_cursor(encode_time_cursor(moment, 2**63 - 1)) == (moment, 2**63 - 1)
+
+
+def test_no_time_cursor_is_the_first_page() -> None:
+    assert decode_time_cursor(None) is None
+
+
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        encode_cursor(7),
+        encode_cursor("2026-03-01T09:30:00+00:00"),
+        encode_cursor(7, "2026-03-01T09:30:00+00:00"),
+        encode_cursor("2026-03-01T09:30:00+00:00", "7"),
+        encode_cursor("2026-03-01T09:30:00+00:00", 7.0),
+        encode_cursor("2026-03-01T09:30:00+00:00", True),
+        encode_cursor("2026-03-01T09:30:00+00:00", 2**63),
+        encode_cursor("2026-03-01T09:30:00", 7),
+        encode_cursor("yesterday", 7),
+        encode_cursor("2026-13-01T09:30:00+00:00", 7),
+        encode_cursor(None, 7),
+        encode_cursor("2026-03-01T09:30:00+00:00", None),
+        "garbage",
+    ],
+)
+def test_invalid_time_cursor_is_rejected(cursor: str) -> None:
+    with pytest.raises(ApiError) as raised:
+        decode_time_cursor(cursor)
     assert (raised.value.status_code, raised.value.code) == (400, "invalid_cursor")
