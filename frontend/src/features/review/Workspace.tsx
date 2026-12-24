@@ -1,11 +1,22 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import type { Assignment, Criterion } from '../../api/types';
+import { Button } from '../../components/Button';
 import { Field } from '../../components/Field';
 import { TextArea } from '../../components/inputs';
 import { CriterionCard } from './CriterionCard';
-import { inOrder, scoredCount, scoreOf, serverDraft, withScore, type ReviewDraft } from './draft';
+import {
+  inOrder,
+  scaleOptions,
+  scoredCount,
+  scoreOf,
+  serverDraft,
+  withScore,
+  type ReviewDraft,
+} from './draft';
 import { ItemPane } from './ItemPane';
+import { ShortcutHelpDialog } from './ShortcutHelpDialog';
+import { useReviewShortcuts } from './useReviewShortcuts';
 import styles from './Workspace.module.css';
 
 interface WorkspaceProps {
@@ -19,16 +30,54 @@ interface WorkspaceProps {
 export function Workspace({ assignment }: WorkspaceProps) {
   const criteria = useMemo(() => inOrder(assignment.criteria), [assignment.criteria]);
   const [draft, setDraft] = useState<ReviewDraft>(() => serverDraft(assignment));
+  // The criterion the number keys act on. It follows focus, and `j`/`k` move it.
   const [activeIndex, setActiveIndex] = useState(0);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   function changeScore(criterion: Criterion, change: Parameters<typeof withScore>[2]) {
     setDraft((current) => withScore(current, criterion, change));
   }
 
+  function card(index: number): HTMLElement | null {
+    return formRef.current?.querySelector(`[data-criterion-index="${index}"]`) ?? null;
+  }
+
+  /** Put focus on the scale of a criterion: its chosen value, or its first when none is chosen. */
+  function focusScale(index: number) {
+    const radios = card(index)?.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    const target = Array.from(radios ?? []).find((radio) => radio.checked) ?? radios?.[0];
+    target?.focus();
+  }
+
+  useReviewShortcuts({
+    onOption: (position) => {
+      const criterion = criteria[activeIndex];
+      const option = criterion && scaleOptions(criterion)[position - 1];
+      if (!criterion || !option) return;
+      changeScore(criterion, { value: option.value });
+      card(activeIndex)
+        ?.querySelector<HTMLInputElement>(`input[type="radio"][value="${option.value}"]`)
+        ?.focus();
+    },
+    onMove: (delta) => {
+      const next = Math.min(criteria.length - 1, Math.max(0, activeIndex + delta));
+      setActiveIndex(next);
+      focusScale(next);
+    },
+    onRationale: () => card(activeIndex)?.querySelector('textarea')?.focus(),
+    onHelp: () => setHelpOpen(true),
+    onLeaveField: (field) => {
+      const own = field.closest<HTMLElement>('[data-criterion-index]')?.dataset.criterionIndex;
+      focusScale(own === undefined ? activeIndex : Number(own));
+    },
+  });
+
   return (
     <div className={styles.panes}>
       <ItemPane item={assignment.item} />
       <form
+        ref={formRef}
         className={styles.rubric}
         aria-label="Your review"
         noValidate
@@ -38,10 +87,20 @@ export function Workspace({ assignment }: WorkspaceProps) {
           <h3 className={styles.heading}>Rubric</h3>
           <Progress scored={scoredCount(draft, criteria)} total={criteria.length} />
         </div>
-        <p className={styles.legend}>
-          Every criterion needs a value. <span aria-hidden="true">*</span>
-          <span className="visually-hidden">An asterisk</span> marks a rationale that is required.
-        </p>
+        <div className={styles.legend}>
+          <p>
+            Every criterion needs a value. <span aria-hidden="true">*</span>
+            <span className="visually-hidden">An asterisk</span> marks a rationale that is required.
+          </p>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-keyshortcuts="Shift+?"
+            onClick={() => setHelpOpen(true)}
+          >
+            Keyboard shortcuts
+          </Button>
+        </div>
         <ol className={styles.criteria} aria-label="Criteria">
           {criteria.map((criterion, index) => (
             <CriterionCard
@@ -71,6 +130,7 @@ export function Workspace({ assignment }: WorkspaceProps) {
           )}
         </Field>
       </form>
+      <ShortcutHelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }
