@@ -72,3 +72,19 @@
   gap: var(--space-2) var(--space-4);
   align-items: center;
 }
+
+/* In the flow, not stuck to the window: a sticky bar would cover the control that has focus,
+   and the submit chord works from anywhere in the page. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.formError {
+  flex: 1 1 100%;
+}

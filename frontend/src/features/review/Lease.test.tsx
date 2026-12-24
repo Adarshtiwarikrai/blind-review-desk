@@ -34,9 +34,8 @@ afterEach(() => {
 
 /** Everything the screen reader is told about the lease, in order. */
 function recordLeaseAnnouncements(): string[] {
-  const region = screen
-    .getAllByRole('status')
-    .find((status) => status.parentElement?.contains(timeLeft()));
+  // The timer's own live region: the last element of the block the clock is in.
+  const region = timeLeft().parentElement?.parentElement?.querySelector('[role="status"]');
   if (!region) throw new Error('Expected the live region of the lease timer');
   const heard: string[] = [];
   new MutationObserver(() => heard.push(region.textContent ?? '')).observe(region, {

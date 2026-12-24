@@ -1,14 +1,16 @@
 import { useEffect, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
 
-import { useCurrentAssignment } from '../../api/hooks/assignments';
-import type { Project } from '../../api/types';
+import { assignmentKeys, useCurrentAssignment } from '../../api/hooks/assignments';
+import type { Assignment, Project } from '../../api/types';
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { LoadingState } from '../../components/LoadingState';
 import { PageHeading } from '../../components/PageHeading';
+import { useToast } from '../../components/Toast';
 import { useProjectContext } from '../projects/ProjectLayout';
 import { canReview } from './access';
 import { Workspace } from './Workspace';
@@ -41,8 +43,27 @@ function queuePath(project: Project): string {
 
 function ClaimedItem({ project }: { project: Project }) {
   const claim = useCurrentAssignment(project.id, true);
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const showToast = useToast();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const assignment = claim.data;
+
+  function onSubmitted(submitted: Assignment) {
+    showToast({ tone: 'success', message: `Review of ${submitted.item.external_id} submitted.` });
+    // Forget the finished assignment and claim the next item; the page shows it is loading.
+    void queryClient.resetQueries({ queryKey: assignmentKeys.current(project.id) });
+  }
+
+  function onSkipped(skipped: Assignment) {
+    showToast({
+      tone: 'success',
+      message: `Item ${skipped.item.external_id} went back to the queue.`,
+    });
+    // Not straight on to "the next item": the queue offers the best open item first, and that
+    // is very likely the one just given back.
+    navigate(queuePath(project));
+  }
 
   // What the page shows changes without a navigation (next item, empty queue). If that took
   // away the control that had focus, focus goes to the heading, which names the new state.
@@ -76,6 +97,11 @@ function ClaimedItem({ project }: { project: Project }) {
             ? 'No more items'
             : 'Review an item'}
       </PageHeading>
+      {/* The heading may already have focus when an item arrives, and a change of its text is
+          not read out; this says it. The region exists before its first message. */}
+      <p className="visually-hidden" role="status">
+        {assignment ? `Item ${assignment.item.external_id} is ready to review.` : ''}
+      </p>
 
       {assignment === undefined ? (
         claim.isPending ? (
@@ -99,7 +125,13 @@ function ClaimedItem({ project }: { project: Project }) {
           }
         />
       ) : (
-        <Workspace key={assignment.item.id} project={project} assignment={assignment} />
+        <Workspace
+          key={assignment.item.id}
+          project={project}
+          assignment={assignment}
+          onSubmitted={onSubmitted}
+          onSkipped={onSkipped}
+        />
       )}
     </section>
   );

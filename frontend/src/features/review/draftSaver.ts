@@ -170,7 +170,9 @@ export class DraftSaver {
       }
       return;
     }
-    if (!this.attached) return; // The copy in this browser stays; there is nobody to retry for.
+    // Detached: the copy in this browser stays, and there is nobody to retry for. Stopped: the
+    // workspace has moved on (a submit, a skip, an ended lease) and expects this to be refused.
+    if (!this.attached || this.stopped) return;
 
     const status = isApiError(error) ? error.status : 0;
     if (isApiError(error) && (status === 409 || status === 401)) {

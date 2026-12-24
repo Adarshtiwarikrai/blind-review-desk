@@ -108,16 +108,17 @@ describe('workspace keyboard shortcuts', () => {
     const { user } = await openWorkspace();
 
     await user.keyboard('jr');
-    await user.keyboard('1 jk r ? 9{ArrowDown}');
+    await user.keyboard('1 jk rs ? 9{ArrowDown}');
 
     expect(rationale('Coverage')).toHaveFocus();
-    expect(rationale('Coverage')).toHaveValue('1 jk r ? 9');
+    expect(rationale('Coverage')).toHaveValue('1 jk rs ? 9');
     expect(screen.queryAllByRole('radio', { checked: true })).toEqual([]);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(requests.to('POST', /release$/)).toEqual([]);
 
     await user.keyboard('{Escape}');
     expect(radio('Coverage', '1 Poor')).toHaveFocus();
-    expect(rationale('Coverage')).toHaveValue('1 jk r ? 9');
+    expect(rationale('Coverage')).toHaveValue('1 jk rs ? 9');
 
     await user.keyboard('3');
     expect(radio('Coverage', '3')).toBeChecked();
@@ -131,8 +132,8 @@ describe('workspace keyboard shortcuts', () => {
 
     const comment = screen.getByRole('textbox', { name: 'Overall comment' });
     comment.focus();
-    await user.keyboard('2 rj');
-    expect(comment).toHaveValue('2 rj');
+    await user.keyboard('2 rjs');
+    expect(comment).toHaveValue('2 rjs');
 
     await user.keyboard('{Escape}');
     expect(radio('Coverage', '1 Poor')).toHaveFocus();
@@ -141,7 +142,7 @@ describe('workspace keyboard shortcuts', () => {
   it('leaves key combinations to the browser', async () => {
     const { user } = await openWorkspace();
 
-    await user.keyboard('{Control>}3{/Control}{Alt>}j{/Alt}{Meta>}r{/Meta}');
+    await user.keyboard('{Control>}3s{/Control}{Alt>}j{/Alt}{Meta>}r{/Meta}');
 
     expect(screen.queryAllByRole('radio', { checked: true })).toEqual([]);
     expect(screen.getByRole('heading', { level: 2, name: /^Item/ })).toBeInTheDocument();

@@ -17,6 +17,14 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: [['k'], ['↑']], action: 'Previous criterion' },
   { keys: [['←'], ['→']], action: 'Change the value, when a value has focus' },
   { keys: [['r']], action: 'Write the rationale of the current criterion' },
+  {
+    keys: [
+      ['Ctrl', 'Enter'],
+      ['⌘', 'Enter'],
+    ],
+    action: 'Submit and go to the next item (works in text fields too)',
+  },
+  { keys: [['s']], action: 'Skip: give the item back to the queue' },
   { keys: [['Esc']], action: 'Leave a text field, so these keys work again' },
   { keys: [['?']], action: 'Show this list' },
 ];

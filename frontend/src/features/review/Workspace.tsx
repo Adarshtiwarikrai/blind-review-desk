@@ -1,25 +1,37 @@
 import { useMemo, useRef, useState } from 'react';
 
-import type { ApiError } from '../../api/errors';
-import type { Assignment, Criterion, Project } from '../../api/types';
+import { isApiError, type ApiError } from '../../api/errors';
+import { useReleaseAssignment, useSubmitAssignment } from '../../api/hooks/assignments';
+import type { Assignment, Criterion, DraftScore, Project } from '../../api/types';
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { errorMessage } from '../../components/ErrorState';
 import { Field } from '../../components/Field';
 import { TextArea } from '../../components/inputs';
 import { useToast } from '../../components/Toast';
 import { useCurrentUser } from '../auth/CurrentUser';
 import { CriterionCard } from './CriterionCard';
 import {
+  COMMENT_FIELD,
   completeDraft,
+  fieldOrder,
   inOrder,
+  isEmptyDraft,
+  rationaleField,
   scaleOptions,
   scoredCount,
   scoreOf,
   serverDraft,
+  serverFieldErrors,
+  toSubmitInput,
+  validateDraft,
+  valueField,
   withScore,
+  type FieldErrors,
   type ReviewDraft,
 } from './draft';
-import { backupKey, readBackup, writeBackup } from './draftBackup';
+import { backupKey, clearBackup, readBackup, writeBackup } from './draftBackup';
 import { ItemPane } from './ItemPane';
 import { LeaseTimer } from './LeaseTimer';
 import { SaveStatus } from './SaveStatus';
@@ -32,15 +44,20 @@ import styles from './Workspace.module.css';
 interface WorkspaceProps {
   project: Project;
   assignment: Assignment;
+  /** The review is in: the page moves on to the next item. */
+  onSubmitted: (assignment: Assignment) => void;
+  /** The item went back to the queue at the reviewer's request. */
+  onSkipped: (assignment: Assignment) => void;
 }
 
 /**
  * The review of one item: the item on the left, the rubric on the right (one column under
  * 900 px). It is mounted once per item, so everything typed lives here until it is submitted.
  */
-export function Workspace({ project, assignment }: WorkspaceProps) {
+export function Workspace({ project, assignment, onSubmitted, onSkipped }: WorkspaceProps) {
   const criteria = useMemo(() => inOrder(assignment.criteria), [assignment.criteria]);
   const user = useCurrentUser();
+  const showToast = useToast();
   const saved = useMemo(() => serverDraft(assignment), [assignment]);
   const storageKey = backupKey(user.id, assignment.item.id);
   // Entries this browser still holds for the item and the API does not (see draftBackup.ts).
@@ -51,19 +68,42 @@ export function Workspace({ project, assignment }: WorkspaceProps) {
     return JSON.stringify(draft) === JSON.stringify(saved) ? null : draft;
   });
   const [draft, setDraft] = useState<ReviewDraft>(() => restored ?? saved);
-  const [saveRefusal, setSaveRefusal] = useState<ApiError | null>(null);
-  // The lease on the item is over: nothing more can be saved to this assignment.
-  const [leaseEnded, setLeaseEnded] = useState(false);
-  const showToast = useToast();
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
+  const [errors, setErrors] = useState<FieldErrors>({});
+  /** What stopped a submit or a save and belongs to no single field. */
+  const [formError, setFormError] = useState<string | null>(null);
+  // The lease on the item is over: nothing more can be saved to this assignment.
+  const [leaseEnded, setLeaseEnded] = useState(false);
+  // The criterion the number keys act on. It follows focus, and `j`/`k` move it.
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [confirmingSkip, setConfirmingSkip] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  // Submitted or skipped: late answers about this assignment no longer matter.
+  const finished = useRef(false);
+
+  const submit = useSubmitAssignment(project.id);
+  const release = useReleaseAssignment(project.id);
+
   /** A 409 from any call on the assignment: the item is no longer the reviewer's. */
   function onAssignmentRefused() {
+    if (finished.current) return;
     autosave.stop();
     // Everything entered so far, saved or not: a later claim of this item starts from it.
     writeBackup(storageKey, draftRef.current);
     setLeaseEnded(true);
+  }
+
+  /** Put the `details` of a 422 on their fields; what has no field goes above the buttons. */
+  function showServerErrors(error: ApiError, prefix: string, focus: boolean) {
+    const { fields, other } = serverFieldErrors(error.details, criteria);
+    setErrors((current) => ({ ...current, ...fields }));
+    const general =
+      Object.keys(fields).length === 0 && other.length === 0 ? [error.message] : other;
+    setFormError(general.length === 0 ? null : `${prefix} ${general.join(' ')}`);
+    if (focus) focusFirstError(fields);
   }
 
   const autosave = useDraftAutosave({
@@ -71,12 +111,16 @@ export function Workspace({ project, assignment }: WorkspaceProps) {
     draft,
     saved,
     backupKey: storageKey,
-    onRefused: (error) => (error.status === 409 ? onAssignmentRefused() : setSaveRefusal(error)),
+    onRefused: (error) => {
+      if (error.status === 409) onAssignmentRefused();
+      // Focus stays where the reviewer is typing: the message appears on the field instead.
+      else if (!finished.current) showServerErrors(error, 'The draft was not saved:', false);
+    },
   });
   const lease = useLease({
     assignment,
     leaseMinutes: project.lease_minutes,
-    paused: leaseEnded,
+    paused: leaseEnded || submit.isPending || release.isPending,
     onRefused: onAssignmentRefused,
   });
 
@@ -94,15 +138,30 @@ export function Workspace({ project, assignment }: WorkspaceProps) {
     // No answer either way: the lease has run out as far as anyone here can tell.
     if ((await lease.extend()) === 'failed') onAssignmentRefused();
   }
-  // The criterion the number keys act on. It follows focus, and `j`/`k` move it.
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [helpOpen, setHelpOpen] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
 
-  function changeScore(criterion: Criterion, change: Parameters<typeof withScore>[2]) {
-    setSaveRefusal(null);
+  // --- Entering ---------------------------------------------------------------------------------
+
+  function clearError(field: string) {
+    setFormError(null);
+    setErrors((current) => {
+      if (!(field in current)) return current;
+      const rest = { ...current };
+      delete rest[field];
+      return rest;
+    });
+  }
+
+  function changeScore(criterion: Criterion, change: Partial<DraftScore>) {
+    clearError('value' in change ? valueField(criterion) : rationaleField(criterion));
     setDraft((current) => withScore(current, criterion, change));
   }
+
+  function changeComment(comment: string) {
+    clearError(COMMENT_FIELD);
+    setDraft((current) => ({ ...current, comment }));
+  }
+
+  // --- Focus ------------------------------------------------------------------------------------
 
   function card(index: number): HTMLElement | null {
     return formRef.current?.querySelector(`[data-criterion-index="${index}"]`) ?? null;
@@ -113,6 +172,99 @@ export function Workspace({ project, assignment }: WorkspaceProps) {
     const radios = card(index)?.querySelectorAll<HTMLInputElement>('input[type="radio"]');
     const target = Array.from(radios ?? []).find((radio) => radio.checked) ?? radios?.[0];
     target?.focus();
+  }
+
+  function focusFirstError(found: FieldErrors) {
+    const field = fieldOrder(criteria).find((name) => name in found);
+    if (field === undefined) return;
+    if (field === COMMENT_FIELD) {
+      formRef.current?.querySelector<HTMLElement>('[data-comment]')?.focus();
+      return;
+    }
+    const index = criteria.findIndex(
+      (criterion) => valueField(criterion) === field || rationaleField(criterion) === field,
+    );
+    if (field.endsWith('.value')) focusScale(index);
+    else card(index)?.querySelector('textarea')?.focus();
+  }
+
+  // --- Submit and skip --------------------------------------------------------------------------
+
+  function submitReview() {
+    if (submit.isPending || release.isPending || finished.current) return;
+    if (leaseEnded) {
+      setFormError('Not submitted: your time on this item has run out.');
+      return;
+    }
+    const found = validateDraft(draft, criteria);
+    setErrors(found);
+    const count = Object.keys(found).length;
+    if (count > 0) {
+      setFormError(
+        `Not submitted: ${count === 1 ? '1 field needs' : `${count} fields need`} your attention.`,
+      );
+      focusFirstError(found);
+      return;
+    }
+    setFormError(null);
+    // The scores travel with the submit; a draft save arriving after it would be refused.
+    autosave.stop();
+    submit.mutate(
+      { assignmentId: assignment.id, input: toSubmitInput(draft, criteria) },
+      {
+        onSuccess: () => {
+          finished.current = true;
+          clearBackup(storageKey);
+          onSubmitted(assignment);
+        },
+        onError: (error) => {
+          if (isApiError(error) && error.status === 409) {
+            onAssignmentRefused();
+            return;
+          }
+          autosave.resume();
+          if (isApiError(error) && error.status === 422) {
+            showServerErrors(error, 'Not submitted:', true);
+          } else {
+            setFormError(
+              `Not submitted: ${errorMessage(error)} What you entered is kept; submit again when you are ready.`,
+            );
+          }
+        },
+      },
+    );
+  }
+
+  function requestSkip() {
+    if (submit.isPending || release.isPending || finished.current) return;
+    if (isEmptyDraft(draft)) skip();
+    else setConfirmingSkip(true);
+  }
+
+  function skip() {
+    const done = () => {
+      finished.current = true;
+      clearBackup(storageKey);
+      onSkipped(assignment);
+    };
+    // Its lease is over, so the item is back in the queue already: that is what skipping asks for.
+    if (leaseEnded) return done();
+    autosave.stop();
+    release.mutate(assignment.id, {
+      onSuccess: done,
+      onError: (error) => {
+        if (isApiError(error) && error.status === 409) return done();
+        autosave.resume();
+        if (!confirmingSkip) {
+          showToast({ tone: 'error', message: `Could not skip: ${errorMessage(error)}` });
+        }
+      },
+    });
+  }
+
+  function closeSkipDialog() {
+    setConfirmingSkip(false);
+    release.reset();
   }
 
   useReviewShortcuts({
@@ -131,6 +283,8 @@ export function Workspace({ project, assignment }: WorkspaceProps) {
       focusScale(next);
     },
     onRationale: () => card(activeIndex)?.querySelector('textarea')?.focus(),
+    onSkip: requestSkip,
+    onSubmit: submitReview,
     onHelp: () => setHelpOpen(true),
     onLeaveField: (field) => {
       const own = field.closest<HTMLElement>('[data-criterion-index]')?.dataset.criterionIndex;
@@ -146,6 +300,7 @@ export function Workspace({ project, assignment }: WorkspaceProps) {
         className={styles.rubric}
         aria-label="Your review"
         noValidate
+        // Nothing submits this form implicitly: a stray Enter must not end a review.
         onSubmit={(event) => event.preventDefault()}
       >
         <div className={styles.rubricHeader}>
@@ -173,12 +328,6 @@ export function Workspace({ project, assignment }: WorkspaceProps) {
             Entries from this browser that had not been saved yet were restored.
           </Alert>
         )}
-        {saveRefusal !== null && (
-          <Alert tone="error" role="alert">
-            The draft was not saved: {refusalText(saveRefusal)} What you entered is kept in this
-            browser.
-          </Alert>
-        )}
         <div className={styles.legend}>
           <p>
             Every criterion needs a value. <span aria-hidden="true">*</span>
@@ -201,6 +350,8 @@ export function Workspace({ project, assignment }: WorkspaceProps) {
               index={index}
               score={scoreOf(draft, criterion)}
               active={index === activeIndex}
+              valueError={errors[valueField(criterion)]}
+              rationaleError={errors[rationaleField(criterion)]}
               onValue={(value) => changeScore(criterion, { value })}
               onRationale={(rationale) => changeScore(criterion, { rationale })}
               onActivate={() => setActiveIndex(index)}
@@ -210,27 +361,54 @@ export function Workspace({ project, assignment }: WorkspaceProps) {
         <Field
           label="Overall comment"
           hint="Optional. Anything about this item that the scores do not say."
+          error={errors[COMMENT_FIELD]}
         >
           {(control) => (
             <TextArea
               {...control}
+              data-comment
               value={draft.comment}
-              onChange={(event) => {
-                setSaveRefusal(null);
-                setDraft((current) => ({ ...current, comment: event.target.value }));
-              }}
+              onChange={(event) => changeComment(event.target.value)}
             />
           )}
         </Field>
+        <div className={styles.actions}>
+          {formError !== null && (
+            <Alert tone="error" role="alert" className={styles.formError}>
+              {formError}
+            </Alert>
+          )}
+          <Button aria-keyshortcuts="S" loading={release.isPending} onClick={requestSkip}>
+            Skip
+          </Button>
+          <Button
+            variant="primary"
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            loading={submit.isPending}
+            onClick={submitReview}
+          >
+            Submit and next
+          </Button>
+        </div>
       </form>
       <ShortcutHelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <ConfirmDialog
+        open={confirmingSkip}
+        title="Skip this item?"
+        confirmLabel="Skip item"
+        tone="danger"
+        pending={release.isPending}
+        error={release.error}
+        onCancel={closeSkipDialog}
+        onConfirm={skip}
+      >
+        <p>
+          The item goes back to the queue for any reviewer, and what you entered for it is
+          discarded.
+        </p>
+      </ConfirmDialog>
     </div>
   );
-}
-
-function refusalText(error: ApiError): string {
-  const issues = error.details.map((detail) => detail.issue).join(' ');
-  return issues === '' ? error.message : issues;
 }
 
 function Progress({ scored, total }: { scored: number; total: number }) {
