@@ -1,5 +1,6 @@
 import { Navigate, type RouteObject } from 'react-router-dom';
 
+import { lazyPage } from './components/lazyPage';
 import { NotFoundPage } from './components/NotFoundPage';
 import { LoginPage } from './features/auth/LoginPage';
 import { RequireAuth } from './features/auth/RequireAuth';
@@ -12,10 +13,18 @@ import { ProjectSettingsPage } from './features/projects/ProjectSettingsPage';
 import { ProjectsPage } from './features/projects/ProjectsPage';
 import { ReviewDetailPage } from './features/review/ReviewDetailPage';
 import { ReviewHomePage } from './features/review/ReviewHomePage';
-import { ReviewWorkspacePage } from './features/review/ReviewWorkspacePage';
 import { RubricPage } from './features/rubric/RubricPage';
 import { SignedInShell } from './features/users/SignedInShell';
 import { UsersPage } from './features/users/UsersPage';
+
+// The review workspace is the largest screen and only reviewers open it, so it is fetched on
+// demand and kept out of the first load.
+const ReviewWorkspacePage = lazyPage(
+  async () => ({
+    default: (await import('./features/review/ReviewWorkspacePage')).ReviewWorkspacePage,
+  }),
+  'Loading the review workspace…',
+);
 
 export const routes: RouteObject[] = [
   { path: '/login', element: <LoginPage /> },
