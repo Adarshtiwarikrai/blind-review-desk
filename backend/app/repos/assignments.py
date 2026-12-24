@@ -1,0 +1,150 @@
+"""SQL of the review queue (docs/SPEC.md section 3.5.1).
+
+The statements that depend on a partial index spell their status values as literals: the planner
+can only prove that a partial index applies when the query repeats the index predicate, and a
+bind parameter (``status = $1``) proves nothing once the statement runs with a generic plan.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy import and_, select, text
+from sqlalchemy.orm import Session
+
+from app.models import Assignment, Item, Project, ProjectMember
+
+# Step 1. The expired rows are locked in id order before they change, so two claimers that
+# reclaim at the same time queue on the first shared row instead of deadlocking on two of them.
+# The one that waited re-checks the row under READ COMMITTED, finds it no longer 'claimed' and
+# drops it: a slot is never freed twice.
+_RECLAIM = text(
+    """
+    WITH lapsed AS (
+        SELECT id FROM assignments
+        WHERE project_id = :project_id AND status = 'claimed' AND lease_expires_at < :now
+        ORDER BY id
+        FOR UPDATE
+    ), closed AS (
+        UPDATE assignments a SET status = 'expired'
+        FROM lapsed WHERE a.id = lapsed.id
+        RETURNING a.item_id
+    )
+    SELECT item_id, count(*) AS freed FROM closed GROUP BY item_id ORDER BY item_id
+    """
+)
+_FREE_SLOTS = text("UPDATE items SET slots_taken = slots_taken - :freed WHERE id = :item_id")
+
+_ACTIVE = text(
+    """
+    SELECT id FROM assignments
+    WHERE project_id = :project_id AND reviewer_id = :reviewer_id AND status = 'claimed'
+    """
+)
+
+# Steps 3 and 4 as one statement: pick and lock the best candidate, take a slot, insert the
+# assignment. The row lock taken by ``picked`` is held until the transaction ends.
+_TAKE_NEXT = """
+    WITH picked AS (
+        SELECT i.id FROM items i
+        WHERE i.project_id = :project_id AND i.status = 'open'
+          AND i.slots_taken < i.reviews_needed
+          AND NOT EXISTS (
+              SELECT 1 FROM assignments a
+              WHERE a.item_id = i.id AND a.reviewer_id = :reviewer_id
+                AND a.status IN ('claimed', 'submitted')
+          )
+        ORDER BY i.priority DESC, i.id
+        LIMIT 1
+        FOR UPDATE OF i {on_locked}
+    ), taken AS (
+        UPDATE items SET slots_taken = slots_taken + 1
+        FROM picked WHERE items.id = picked.id
+        RETURNING items.id
+    )
+    INSERT INTO assignments
+        (item_id, project_id, reviewer_id, status, claimed_at, lease_expires_at)
+    SELECT id, :project_id, :reviewer_id, 'claimed'::assignment_status, :now, :lease_expires_at
+    FROM taken
+    RETURNING id
+"""
+_TAKE_NEXT_UNLOCKED = text(_TAKE_NEXT.format(on_locked="SKIP LOCKED"))
+_TAKE_NEXT_WAITING = text(_TAKE_NEXT.format(on_locked=""))
+
+
+def reclaim_expired(db: Session, *, project_id: int, now: datetime) -> None:
+    """Mark the project's lapsed claims ``expired`` and give their slots back.
+
+    The item rows are updated in id order, one statement each, so every transaction that frees
+    slots takes these row locks in the same order.
+    """
+    freed = db.execute(_RECLAIM, {"project_id": project_id, "now": now}).all()
+    for item_id, count in freed:
+        db.execute(_FREE_SLOTS, {"item_id": item_id, "freed": count})
+
+
+def active_id(db: Session, *, project_id: int, reviewer_id: int) -> int | None:
+    """The reviewer's claimed assignment in the project (uq_assign_one_active allows one)."""
+    found: int | None = db.execute(
+        _ACTIVE, {"project_id": project_id, "reviewer_id": reviewer_id}
+    ).scalar_one_or_none()
+    return found
+
+
+def take_next(
+    db: Session,
+    *,
+    project_id: int,
+    reviewer_id: int,
+    now: datetime,
+    lease_expires_at: datetime,
+    wait: bool,
+) -> int | None:
+    """Claim the best claimable item for the reviewer; the id of the new assignment, or ``None``.
+
+    Without ``wait`` rows locked by other claimers are skipped, so concurrent claimers take
+    different rows instead of queueing. With ``wait`` the statement blocks on a locked candidate
+    and re-checks it once the other transaction ends.
+    """
+    statement = _TAKE_NEXT_WAITING if wait else _TAKE_NEXT_UNLOCKED
+    found: int | None = db.execute(
+        statement,
+        {
+            "project_id": project_id,
+            "reviewer_id": reviewer_id,
+            "now": now,
+            "lease_expires_at": lease_expires_at,
+        },
+    ).scalar_one_or_none()
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class Owned:
+    """An assignment as its reviewer reaches it: with its item, its project and their role."""
+
+    assignment: Assignment
+    item: Item
+    project: Project
+    # ``None`` when the reviewer is no longer a member of the project.
+    role: str | None
+
+
+def get_owned(db: Session, *, assignment_id: int, reviewer_id: int) -> Owned | None:
+    """The assignment if it belongs to ``reviewer_id``, in one query."""
+    statement = (
+        select(Assignment, Item, Project, ProjectMember.role)
+        .join(Item, Item.id == Assignment.item_id)
+        .join(Project, Project.id == Assignment.project_id)
+        .outerjoin(
+            ProjectMember,
+            and_(
+                ProjectMember.project_id == Assignment.project_id,
+                ProjectMember.user_id == Assignment.reviewer_id,
+            ),
+        )
+        .where(Assignment.id == assignment_id, Assignment.reviewer_id == reviewer_id)
+        # The queue changes rows with plain SQL; never answer from a copy the session holds.
+        .execution_options(populate_existing=True)
+    )
+    row = db.execute(statement).one_or_none()
+    return None if row is None else Owned(row[0], row[1], row[2], row[3])

@@ -1,0 +1,64 @@
+from fastapi import APIRouter, Response
+
+from app.deps import Clock, DbSession, PathId, Reviewer, SignedIn
+from app.errors import error_responses
+from app.schemas.assignments import AssignmentOut
+from app.schemas.criteria import CriterionOut
+from app.services import assignments as assignments_service
+from app.services.assignments import AssignmentView
+
+project_router = APIRouter(prefix="/projects/{pid}/assignments", tags=["assignments"])
+router = APIRouter(prefix="/assignments", tags=["assignments"])
+
+
+def _to_out(view: AssignmentView) -> AssignmentOut:
+    assignment, item = view.assignment, view.item
+    return AssignmentOut.model_validate(
+        {
+            "id": assignment.id,
+            "project_id": assignment.project_id,
+            "status": assignment.status,
+            "lease_expires_at": assignment.lease_expires_at,
+            "claimed_at": assignment.claimed_at,
+            "submitted_at": assignment.submitted_at,
+            "item": {
+                "id": item.id,
+                "external_id": item.external_id,
+                "prompt": item.prompt,
+                "response": item.response,
+                "model_label": view.model_label,
+                "metadata": item.metadata_,
+            },
+            "criteria": [
+                CriterionOut.model_validate(criterion, from_attributes=True)
+                for criterion in view.criteria
+            ],
+            "draft": {"scores": assignment.draft, "comment": assignment.comment},
+        }
+    )
+
+
+@project_router.post(
+    "/claim",
+    response_model=AssignmentOut,
+    summary="Claim the next item, or return the claim the caller already holds",
+    responses={
+        204: {"description": "Nothing is claimable by the caller right now"},
+        **error_responses(401, 403, 404, 409, 422),
+    },
+)
+def claim(access: Reviewer, db: DbSession, clock: Clock) -> AssignmentOut | Response:
+    view = assignments_service.claim(
+        db, project=access.project, reviewer_id=access.user.id, now=clock
+    )
+    return Response(status_code=204) if view is None else _to_out(view)
+
+
+@router.get(
+    "/{aid}",
+    response_model=AssignmentOut,
+    summary="One of the caller's assignments with its item, the rubric and the draft",
+    responses=error_responses(401, 403, 404, 422),
+)
+def get_assignment(aid: PathId, user: SignedIn, db: DbSession) -> AssignmentOut:
+    return _to_out(assignments_service.get_assignment(db, assignment_id=aid, reviewer_id=user.id))
