@@ -42,7 +42,6 @@ export function LoginPage() {
   const login = useLogin();
   const navigate = useNavigate();
   const location = useLocation();
-  const destination = returnPath(location.state);
 
   const {
     register,
@@ -57,11 +56,11 @@ export function LoginPage() {
     login.isError && Object.keys(errors).length === 0 ? loginFailure(login.error) : null;
 
   // Already signed in (for example the login page was opened from a bookmark).
-  if (me.data) return <Navigate to={destination} replace />;
+  if (me.data) return <Navigate to={returnPath(location.state, me.data.id)} replace />;
 
   function onValid(values: LoginForm) {
     login.mutate(values, {
-      onSuccess: () => navigate(destination, { replace: true }),
+      onSuccess: (user) => navigate(returnPath(location.state, user.id), { replace: true }),
       onError: (error) => applyFieldErrors(error, setError, ['email', 'password']),
     });
   }

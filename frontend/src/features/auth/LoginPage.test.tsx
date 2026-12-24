@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 
@@ -25,6 +25,44 @@ describe('login', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/projects/2/items'));
     expect(router.state.location.search).toBe('?status=open');
     expect(db.sessionUserId).toBe(2);
+  });
+
+  /** Olivia's session ends while she is on the items page; the app sends her to the login. */
+  async function sessionEndsOnItemsPage() {
+    signInAs(EMAIL);
+    const view = renderApp('/projects/2/items?status=open');
+    await screen.findByRole('heading', { level: 1, name: 'Summarisation quality' });
+    db.sessionUserId = null;
+    // The next request is answered 401.
+    await act(() => view.router.navigate('/projects/2/items?status=resolved'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument();
+    return view;
+  }
+
+  async function signIn(user: ReturnType<typeof renderApp>['user'], email: string) {
+    await user.type(screen.getByRole('textbox', { name: /email/i }), email);
+    await user.type(screen.getByLabelText(/password/i), MOCK_PASSWORD);
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+  }
+
+  it('returns the same person to the page their session ended on', async () => {
+    const { user, router } = await sessionEndsOnItemsPage();
+
+    await signIn(user, EMAIL);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects/2/items'));
+    expect(router.state.location.search).toBe('?status=resolved');
+  });
+
+  it('does not open that page for someone else who signs in next (M1-D9)', async () => {
+    const { user, router } = await sessionEndsOnItemsPage();
+
+    // Rita is a reviewer of the same project: the items page is not hers to see.
+    await signIn(user, 'rita@kappa.test');
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Projects' })).toBeInTheDocument();
+    expect(screen.queryByText(/not found|only owners/i)).not.toBeInTheDocument();
   });
 
   it('can be completed with the keyboard alone', async () => {
