@@ -75,6 +75,10 @@ class AssignmentOut(BaseModel):
     project_id: int
     status: AssignmentStatus
     lease_expires_at: datetime
+    # Whole seconds until the lease ends, by the API's clock at the time of this answer; 0 when
+    # it has passed or the assignment is not claimed. A client counts down from this, so that
+    # its own clock, which may be minutes off, never decides how much time is left.
+    lease_seconds_remaining: int
     claimed_at: datetime
     submitted_at: datetime | None
     item: AssignmentItem

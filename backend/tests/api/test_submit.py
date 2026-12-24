@@ -137,6 +137,7 @@ class TestSubmit:
         stored = scores | {str(fluency.id): {"value": 5, "rationale": "Reads well."}}
         assert response.json() == mine | {
             "status": "submitted",
+            "lease_seconds_remaining": 0,
             "submitted_at": clock().isoformat().replace("+00:00", "Z"),
             "draft": {"scores": stored, "comment": "Check the date."},
         }

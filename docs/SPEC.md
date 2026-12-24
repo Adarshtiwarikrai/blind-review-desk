@@ -265,7 +265,7 @@ interface Criterion { id: number; position: number; key: string; title: string; 
   weight: number; rationale_required: boolean }
 interface DraftScore { value: number | null; rationale: string }
 interface Assignment { id: number; project_id: number; status: 'claimed'|'submitted'|'released'|'expired';
-  lease_expires_at: string; claimed_at: string; submitted_at: string | null;
+  lease_expires_at: string; lease_seconds_remaining: number; claimed_at: string; submitted_at: string | null;
   item: { id: number; external_id: string; prompt: string; response: string; model_label: string | null; metadata: Record<string, unknown> };
   criteria: Criterion[]; draft: { scores: Record<string, DraftScore>; comment: string };
   skipped_before: boolean; draft_recovered: boolean }
@@ -418,7 +418,12 @@ rationale 2000 characters, comment 4000, at most 50 scores. 422 `details[].field
 `scores.<criterion_id>.rationale`, `scores.<key>` for a key that names no criterion of the rubric, or `comment`; one
 entry per problem, in rubric order, unknown keys last.
 
-**Lease time.** A lease is valid up to and including `lease_expires_at`, by the API's clock.
+**Lease time.** The API's clock decides, never the browser's. A lease is valid up to and including `lease_expires_at`.
+Every `Assignment` carries `lease_seconds_remaining`: whole seconds left by the API's clock at the moment of the answer,
+rounded down, 0 when the assignment is not `claimed` or the lease has passed. A client counts down from that number,
+measured from when the answer arrived; it must not compare `lease_expires_at` (kept for display and audit) with its own
+clock, which may be off by more than a lease. The client sends a heartbeat every 60 s while the tab is visible and once
+more when its countdown reaches zero, and never two automatic heartbeats within 5 s.
 
 **Error codes added in Milestone 2** (all 409): `claim_conflict`, `lease_expired`, `assignment_closed`.
 `project_not_active` is also the answer to a claim outside an active project.

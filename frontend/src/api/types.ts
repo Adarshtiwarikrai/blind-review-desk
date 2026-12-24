@@ -179,6 +179,12 @@ export interface Assignment {
   project_id: number;
   status: 'claimed' | 'submitted' | 'released' | 'expired';
   lease_expires_at: string;
+  /**
+   * Whole seconds until the lease ends by the API's clock when it answered (0: passed, or not
+   * claimed). The countdown is derived from this, never from `lease_expires_at` and the
+   * browser's clock, which may be off by more than the lease (see `api/leaseClock.ts`).
+   */
+  lease_seconds_remaining: number;
   claimed_at: string;
   submitted_at: string | null;
   item: {

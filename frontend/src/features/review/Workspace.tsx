@@ -215,10 +215,11 @@ export function Workspace({
     }
   }
 
-  /** The countdown is at zero by this clock; the API's clock decides. */
+  /** The countdown is at zero; the API decides whether the lease is over. */
   async function confirmLeaseEnd() {
-    // No answer either way: the lease has run out as far as anyone here can tell.
-    if ((await lease.extend()) === 'failed') onAssignmentRefused();
+    // No answer either way: the lease has run out as far as anyone here can tell. (When the
+    // API was asked a moment ago, it is not asked again: the next regular heartbeat will.)
+    if ((await lease.extend({ automatic: true })) === 'failed') onAssignmentRefused();
   }
 
   // --- Entering ---------------------------------------------------------------------------------

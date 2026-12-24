@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '../client';
+import { stampReceived } from '../leaseClock';
 import type { Assignment, DraftInput, Page, ReviewSummary, SubmitInput } from '../types';
 import { projectKeys } from './projects';
 import { queueKeys } from './queue';
@@ -18,8 +19,8 @@ export const assignmentKeys = {
 
 /** Claim the next item, or get back the one already claimed. `null`: nothing is claimable (204). */
 export async function claimAssignment(projectId: number): Promise<Assignment | null> {
-  return (
-    (await api.post<Assignment | undefined>(`/projects/${projectId}/assignments/claim`)) ?? null
+  return stampReceived(
+    (await api.post<Assignment | undefined>(`/projects/${projectId}/assignments/claim`)) ?? null,
   );
 }
 
@@ -81,12 +82,14 @@ export function useSaveDraft() {
   });
 }
 
-/** Extends the lease; the answer is the assignment with its new `lease_expires_at`. */
+/** Extends the lease; the answer is the assignment, which says how long the lease now runs. */
 export function useHeartbeat() {
   return useMutation({
     // `undefined` only when something between the browser and the API strips the body.
-    mutationFn: (assignmentId: number) =>
-      api.post<Assignment | undefined>(`/assignments/${assignmentId}/heartbeat`),
+    mutationFn: async (assignmentId: number) =>
+      stampReceived(
+        await api.post<Assignment | undefined>(`/assignments/${assignmentId}/heartbeat`),
+      ),
   });
 }
 

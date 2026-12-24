@@ -41,6 +41,7 @@ ASSIGNMENT_KEYS = {
     "project_id",
     "status",
     "lease_expires_at",
+    "lease_seconds_remaining",
     "claimed_at",
     "submitted_at",
     "item",
