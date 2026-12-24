@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 
 import type { ApiError } from '../../api/errors';
-import type { Assignment, Criterion } from '../../api/types';
+import type { Assignment, Criterion, Project } from '../../api/types';
 import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
 import { Field } from '../../components/Field';
 import { TextArea } from '../../components/inputs';
+import { useToast } from '../../components/Toast';
 import { useCurrentUser } from '../auth/CurrentUser';
 import { CriterionCard } from './CriterionCard';
 import {
@@ -18,15 +19,18 @@ import {
   withScore,
   type ReviewDraft,
 } from './draft';
-import { backupKey, readBackup } from './draftBackup';
+import { backupKey, readBackup, writeBackup } from './draftBackup';
 import { ItemPane } from './ItemPane';
+import { LeaseTimer } from './LeaseTimer';
 import { SaveStatus } from './SaveStatus';
 import { ShortcutHelpDialog } from './ShortcutHelpDialog';
 import { useDraftAutosave } from './useDraftAutosave';
+import { useLease } from './useLease';
 import { useReviewShortcuts } from './useReviewShortcuts';
 import styles from './Workspace.module.css';
 
 interface WorkspaceProps {
+  project: Project;
   assignment: Assignment;
 }
 
@@ -34,7 +38,7 @@ interface WorkspaceProps {
  * The review of one item: the item on the left, the rubric on the right (one column under
  * 900 px). It is mounted once per item, so everything typed lives here until it is submitted.
  */
-export function Workspace({ assignment }: WorkspaceProps) {
+export function Workspace({ project, assignment }: WorkspaceProps) {
   const criteria = useMemo(() => inOrder(assignment.criteria), [assignment.criteria]);
   const user = useCurrentUser();
   const saved = useMemo(() => serverDraft(assignment), [assignment]);
@@ -48,13 +52,48 @@ export function Workspace({ assignment }: WorkspaceProps) {
   });
   const [draft, setDraft] = useState<ReviewDraft>(() => restored ?? saved);
   const [saveRefusal, setSaveRefusal] = useState<ApiError | null>(null);
+  // The lease on the item is over: nothing more can be saved to this assignment.
+  const [leaseEnded, setLeaseEnded] = useState(false);
+  const showToast = useToast();
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  /** A 409 from any call on the assignment: the item is no longer the reviewer's. */
+  function onAssignmentRefused() {
+    autosave.stop();
+    // Everything entered so far, saved or not: a later claim of this item starts from it.
+    writeBackup(storageKey, draftRef.current);
+    setLeaseEnded(true);
+  }
+
   const autosave = useDraftAutosave({
     assignmentId: assignment.id,
     draft,
     saved,
     backupKey: storageKey,
-    onRefused: setSaveRefusal,
+    onRefused: (error) => (error.status === 409 ? onAssignmentRefused() : setSaveRefusal(error)),
   });
+  const lease = useLease({
+    assignment,
+    leaseMinutes: project.lease_minutes,
+    paused: leaseEnded,
+    onRefused: onAssignmentRefused,
+  });
+
+  async function extendLease() {
+    if ((await lease.extend()) === 'failed') {
+      showToast({
+        tone: 'error',
+        message: 'Could not extend your time: the server could not be reached.',
+      });
+    }
+  }
+
+  /** The countdown is at zero by this clock; the API's clock decides. */
+  async function confirmLeaseEnd() {
+    // No answer either way: the lease has run out as far as anyone here can tell.
+    if ((await lease.extend()) === 'failed') onAssignmentRefused();
+  }
   // The criterion the number keys act on. It follows focus, and `j`/`k` move it.
   const [activeIndex, setActiveIndex] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -116,6 +155,19 @@ export function Workspace({ assignment }: WorkspaceProps) {
             <SaveStatus state={autosave.state} />
           </div>
         </div>
+        <LeaseTimer
+          expiresAt={lease.expiresAt}
+          ended={leaseEnded}
+          extending={lease.extending}
+          onExtend={() => void extendLease()}
+          onElapsed={() => void confirmLeaseEnd()}
+        />
+        {leaseEnded && (
+          <Alert tone="error" role="alert">
+            Your time on this item has run out, so it went back to the queue. What you entered is
+            kept in this browser.
+          </Alert>
+        )}
         {restored !== null && (
           <Alert tone="info">
             Entries from this browser that had not been saved yet were restored.

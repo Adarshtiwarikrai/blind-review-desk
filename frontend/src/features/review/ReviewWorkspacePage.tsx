@@ -99,7 +99,7 @@ function ClaimedItem({ project }: { project: Project }) {
           }
         />
       ) : (
-        <Workspace key={assignment.item.id} assignment={assignment} />
+        <Workspace key={assignment.item.id} project={project} assignment={assignment} />
       )}
     </section>
   );
