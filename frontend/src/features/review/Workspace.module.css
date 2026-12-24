@@ -65,3 +65,10 @@
   display: grid;
   gap: var(--space-3);
 }
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+}

@@ -80,6 +80,7 @@ export function installWorkspaceClock(requests: RequestLog): void {
   afterEach(async () => {
     cleanup();
     await idle(requests);
+    window.localStorage.clear();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });

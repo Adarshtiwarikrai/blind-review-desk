@@ -1,11 +1,15 @@
 import { useMemo, useRef, useState } from 'react';
 
+import type { ApiError } from '../../api/errors';
 import type { Assignment, Criterion } from '../../api/types';
+import { Alert } from '../../components/Alert';
 import { Button } from '../../components/Button';
 import { Field } from '../../components/Field';
 import { TextArea } from '../../components/inputs';
+import { useCurrentUser } from '../auth/CurrentUser';
 import { CriterionCard } from './CriterionCard';
 import {
+  completeDraft,
   inOrder,
   scaleOptions,
   scoredCount,
@@ -14,8 +18,11 @@ import {
   withScore,
   type ReviewDraft,
 } from './draft';
+import { backupKey, readBackup } from './draftBackup';
 import { ItemPane } from './ItemPane';
+import { SaveStatus } from './SaveStatus';
 import { ShortcutHelpDialog } from './ShortcutHelpDialog';
+import { useDraftAutosave } from './useDraftAutosave';
 import { useReviewShortcuts } from './useReviewShortcuts';
 import styles from './Workspace.module.css';
 
@@ -29,13 +36,32 @@ interface WorkspaceProps {
  */
 export function Workspace({ assignment }: WorkspaceProps) {
   const criteria = useMemo(() => inOrder(assignment.criteria), [assignment.criteria]);
-  const [draft, setDraft] = useState<ReviewDraft>(() => serverDraft(assignment));
+  const user = useCurrentUser();
+  const saved = useMemo(() => serverDraft(assignment), [assignment]);
+  const storageKey = backupKey(user.id, assignment.item.id);
+  // Entries this browser still holds for the item and the API does not (see draftBackup.ts).
+  const [restored] = useState<ReviewDraft | null>(() => {
+    const kept = readBackup(storageKey);
+    if (kept === null) return null;
+    const draft = completeDraft(kept, criteria);
+    return JSON.stringify(draft) === JSON.stringify(saved) ? null : draft;
+  });
+  const [draft, setDraft] = useState<ReviewDraft>(() => restored ?? saved);
+  const [saveRefusal, setSaveRefusal] = useState<ApiError | null>(null);
+  const autosave = useDraftAutosave({
+    assignmentId: assignment.id,
+    draft,
+    saved,
+    backupKey: storageKey,
+    onRefused: setSaveRefusal,
+  });
   // The criterion the number keys act on. It follows focus, and `j`/`k` move it.
   const [activeIndex, setActiveIndex] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
 
   function changeScore(criterion: Criterion, change: Parameters<typeof withScore>[2]) {
+    setSaveRefusal(null);
     setDraft((current) => withScore(current, criterion, change));
   }
 
@@ -85,8 +111,22 @@ export function Workspace({ assignment }: WorkspaceProps) {
       >
         <div className={styles.rubricHeader}>
           <h3 className={styles.heading}>Rubric</h3>
-          <Progress scored={scoredCount(draft, criteria)} total={criteria.length} />
+          <div className={styles.status}>
+            <Progress scored={scoredCount(draft, criteria)} total={criteria.length} />
+            <SaveStatus state={autosave.state} />
+          </div>
         </div>
+        {restored !== null && (
+          <Alert tone="info">
+            Entries from this browser that had not been saved yet were restored.
+          </Alert>
+        )}
+        {saveRefusal !== null && (
+          <Alert tone="error" role="alert">
+            The draft was not saved: {refusalText(saveRefusal)} What you entered is kept in this
+            browser.
+          </Alert>
+        )}
         <div className={styles.legend}>
           <p>
             Every criterion needs a value. <span aria-hidden="true">*</span>
@@ -123,9 +163,10 @@ export function Workspace({ assignment }: WorkspaceProps) {
             <TextArea
               {...control}
               value={draft.comment}
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, comment: event.target.value }))
-              }
+              onChange={(event) => {
+                setSaveRefusal(null);
+                setDraft((current) => ({ ...current, comment: event.target.value }));
+              }}
             />
           )}
         </Field>
@@ -133,6 +174,11 @@ export function Workspace({ assignment }: WorkspaceProps) {
       <ShortcutHelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   );
+}
+
+function refusalText(error: ApiError): string {
+  const issues = error.details.map((detail) => detail.issue).join(' ');
+  return issues === '' ? error.message : issues;
 }
 
 function Progress({ scored, total }: { scored: number; total: number }) {
