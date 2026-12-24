@@ -194,9 +194,15 @@ describe('a lease that expired', () => {
     expect(radio('Overall verdict', 'Needs edits')).toBeChecked();
     expect(rationale('Overall verdict')).toHaveValue('Two claims are not in the article.');
     expect(comment()).toHaveValue('Checked against the source.');
+    // The comment was never saved; this browser had it, and says where it came from.
     expect(
-      screen.getByText('Entries from this browser that had not been saved yet were restored.'),
+      screen.getByText(
+        'Entries kept in this browser, which the server did not have, were restored.',
+      ),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/the draft you had saved then was restored/i),
+    ).not.toBeInTheDocument();
   });
 
   it('shows what was entered when the item went to someone else meanwhile', async () => {

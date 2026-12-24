@@ -65,6 +65,12 @@ INCLUDING_SKIPPED = "'claimed', 'submitted'"
 
 # Steps 3 and 4 as one statement: pick and lock the best candidate, take a slot, insert the
 # assignment. The row lock taken by ``picked`` is held until the transaction ends.
+#
+# ``previous`` is the reviewer's latest earlier assignment of the picked item. If that one
+# ended without their doing (``expired``: the lease ran out), what they had saved on it is
+# carried into the new assignment: a reviewer never loses a draft the API confirmed. A release
+# is their own decision and discards the draft, as the web app tells them when they skip.
+# A draft in which nothing is scored and nothing is written is not worth announcing.
 _TAKE_NEXT = (
     "WITH picked AS ("
     + CANDIDATE_SCAN
@@ -73,12 +79,30 @@ _TAKE_NEXT = (
         UPDATE items SET slots_taken = slots_taken + 1
         FROM picked WHERE items.id = picked.id
         RETURNING items.id
+    ), previous AS (
+        SELECT p.status, p.draft, p.comment FROM assignments p, taken
+        WHERE p.item_id = taken.id AND p.reviewer_id = :reviewer_id
+        ORDER BY p.id DESC
+        LIMIT 1
+    ), left_behind AS (
+        SELECT draft, comment FROM previous
+        WHERE status = 'expired' AND (
+            comment <> ''
+            OR EXISTS (
+                SELECT 1 FROM jsonb_each(draft) AS score
+                WHERE score.value ->> 'value' IS NOT NULL
+                   OR COALESCE(score.value ->> 'rationale', '') <> ''
+            )
+        )
     )
     INSERT INTO assignments
-        (item_id, project_id, reviewer_id, status, claimed_at, lease_expires_at, skipped_before)
-    SELECT id, :project_id, :reviewer_id, 'claimed'::assignment_status, :now, :lease_expires_at,
-           {skipped_before}
-    FROM taken
+        (item_id, project_id, reviewer_id, status, claimed_at, lease_expires_at, skipped_before,
+         draft, comment, draft_recovered)
+    SELECT taken.id, :project_id, :reviewer_id, 'claimed'::assignment_status, :now,
+           :lease_expires_at, {skipped_before},
+           COALESCE(left_behind.draft, '{{}}'::jsonb), COALESCE(left_behind.comment, ''),
+           left_behind.draft IS NOT NULL
+    FROM taken LEFT JOIN left_behind ON true
     RETURNING id
 """
 )

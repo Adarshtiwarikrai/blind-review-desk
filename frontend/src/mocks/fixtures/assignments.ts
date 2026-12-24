@@ -14,6 +14,8 @@ export interface MockAssignment {
   submitted_at: string | null;
   /** The reviewer had released this item before they were handed it again. */
   skipped_before: boolean;
+  /** The draft was carried over from the reviewer's expired assignment of the same item. */
+  draft_recovered: boolean;
 }
 
 export const RITA_ID = 4;
@@ -39,6 +41,7 @@ function submitted(id: number, item_id: number, day: number): MockAssignment {
     lease_expires_at: at(40),
     submitted_at: at(18),
     skipped_before: false,
+    draft_recovered: false,
   };
 }
 

@@ -197,6 +197,11 @@ export interface Assignment {
    * nothing else is left for them (SPEC 3.5.1).
    */
   skipped_before: boolean;
+  /**
+   * The draft was carried over from the caller's earlier assignment of this item, whose lease
+   * had run out (SPEC 3.5.1). The client says so: recovered work must not appear unexplained.
+   */
+  draft_recovered: boolean;
 }
 
 /** Answer of `GET /projects/{pid}/queue/summary`: what is waiting for the calling reviewer. */

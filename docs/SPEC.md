@@ -156,7 +156,7 @@ Nominal: `scale_min = 0`, one label per value, labels mandatory.
 
 **assignments**: `id`, `item_id fk`, `project_id fk` (denormalised), `reviewer_id fk users (restrict)`,
 `status assignment_status` (`claimed|submitted|released|expired`), `draft jsonb default '{}'`, `comment text default ''`,
-`claimed_at`, `lease_expires_at`, `submitted_at null`, `duration_seconds int null`, `skipped_before bool default false`.
+`claimed_at`, `lease_expires_at`, `submitted_at null`, `duration_seconds int null`, `skipped_before bool default false`, `draft_recovered bool default false`.
 - `uq_assign_item_reviewer UNIQUE (item_id, reviewer_id) WHERE status IN ('claimed','submitted')`.
 - `uq_assign_one_active UNIQUE (project_id, reviewer_id) WHERE status = 'claimed'`.
 - `ix_assign_leases (project_id, lease_expires_at) WHERE status = 'claimed'`.
@@ -268,7 +268,7 @@ interface Assignment { id: number; project_id: number; status: 'claimed'|'submit
   lease_expires_at: string; claimed_at: string; submitted_at: string | null;
   item: { id: number; external_id: string; prompt: string; response: string; model_label: string | null; metadata: Record<string, unknown> };
   criteria: Criterion[]; draft: { scores: Record<string, DraftScore>; comment: string };
-  skipped_before: boolean }
+  skipped_before: boolean; draft_recovered: boolean }
 interface AgreementStats { stats_version: number; computed_at: string; cached: boolean;
   criteria: { criterion_id: number; key: string; kind: 'ordinal'|'nominal'; alpha: number | null;
     alpha_reason: null | 'insufficient_data' | 'no_variation'; n_items: number; n_ratings: number;
@@ -466,7 +466,9 @@ handed. All of this in one transaction, `READ COMMITTED`:
 4. Still no row: the pick runs a last time with `a.status IN ('claimed','submitted')`, which lets the caller's own
    skipped items back in (see "Skip" below). No row then: return 204.
 5. `UPDATE items SET slots_taken = slots_taken + 1` and insert the assignment with
-   `lease_expires_at = now() + lease_minutes` and `skipped_before` (true when step 4 found the item).
+   `lease_expires_at = now() + lease_minutes` and `skipped_before` (true when step 4 found the item). If the caller's
+   latest earlier assignment of this item is `expired` and holds a draft, the draft and comment are copied into the new
+   assignment in the same statement and it is marked `draft_recovered` (see "Drafts and expired leases" below).
 
 **Skip.** Releasing an item means "someone else, or later", decided at the Milestone 2 review: the next claim hands the
 reviewer another item, and other reviewers are offered the released item first in line, as before. The reviewer's own
@@ -477,6 +479,16 @@ for a reviewer, the claim hands a skipped item back, marked `skipped_before: tru
 because nothing else is left, and does not claim again automatically when it is skipped once more. `queue/summary`
 counts such items in `available_to_me` and separately in `skipped_by_me`. A lease that ran out is not a skip: that
 item is first in line for the same reviewer again.
+
+**Drafts and expired leases.** A draft the API confirmed as saved is never lost because time ran out. The expired
+assignment keeps its draft, and when the same reviewer is handed the item again, the new assignment starts from it and
+says so (`draft_recovered: true`); the client shows a notice, since work that reappears unexplained is as unsettling as
+work that vanishes. Only an `expired` predecessor counts: a release is the reviewer's own decision and discards the
+draft, as the Skip dialog says. Another reviewer never sees it. The client keeps a second net of its own: a copy of the
+draft in the browser's local storage, written on every edit, flagged with whether the API has confirmed it, and removed
+only when the review is submitted or skipped. On opening an item, a copy the API never confirmed is restored (with a
+notice, and a way back to the saved draft); a confirmed copy is restored only when the API holds no draft at all, and
+otherwise the API's draft wins, because it may have been changed from another browser since.
 
 Why it is correct: the row lock from step 3 is held until commit, so `slots_taken` cannot be over-incremented;
 `SKIP LOCKED` makes concurrent claimers take different rows instead of queueing; the two partial unique indexes are the

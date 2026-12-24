@@ -246,7 +246,7 @@ describe('unsaved work', () => {
     expect(screen.getByRole('textbox', { name: 'Rationale for Accuracy' })).toHaveValue(
       'Names the wrong minister.',
     );
-    expect(screen.getByText(/had not been saved yet were restored/)).toBeInTheDocument();
+    expect(screen.getByText(/kept in this browser.*were restored/)).toBeInTheDocument();
 
     await advance(AUTOSAVE_DEBOUNCE_MS);
     await idle(requests);
@@ -255,6 +255,7 @@ describe('unsaved work', () => {
       value: 4,
       rationale: 'Names the wrong minister.',
     });
-    expect(window.localStorage).toHaveLength(0);
+    // The copy stays until the review is over, now marked as something the API has too.
+    expect(window.localStorage.getItem('kd.review-draft.4.7')).toContain('"saved":true');
   });
 });

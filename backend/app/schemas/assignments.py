@@ -83,6 +83,9 @@ class AssignmentOut(BaseModel):
     # The caller released ("skipped") this item earlier; it came back because nothing else was
     # left for them.
     skipped_before: bool
+    # The draft was carried over from the caller's earlier assignment of this item, whose lease
+    # had run out.
+    draft_recovered: bool
 
 
 class ReviewedItem(BaseModel):

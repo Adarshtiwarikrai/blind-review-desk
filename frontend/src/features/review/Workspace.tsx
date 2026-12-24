@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { isApiError, type ApiError } from '../../api/errors';
 import {
@@ -84,14 +85,24 @@ export function Workspace({
   const showToast = useToast();
   const saved = useMemo(() => serverDraft(assignment), [assignment]);
   const storageKey = backupKey(user.id, assignment.item.id);
-  // Entries this browser still holds for the item and the API does not (see draftBackup.ts).
+  // Entries this browser holds for the item and the API does not (see draftBackup.ts).
   const [restored] = useState<ReviewDraft | null>(() => {
     const kept = readBackup(storageKey);
     if (kept === null) return null;
-    const draft = completeDraft(kept, criteria);
-    return JSON.stringify(draft) === JSON.stringify(saved) ? null : draft;
+    const local = completeDraft(kept.draft, criteria);
+    if (JSON.stringify(local) === JSON.stringify(saved)) return null;
+    // The API had confirmed this copy and holds something else now: the draft was changed
+    // somewhere else since (another browser), and that is the newer one. An API that holds
+    // nothing has lost it, however that happened, and the copy is all there is.
+    if (kept.saved && !isEmptyDraft(saved)) return null;
+    return local;
   });
   const [draft, setDraft] = useState<ReviewDraft>(() => restored ?? saved);
+  // The API carried the draft over from the reviewer's expired assignment of this item. Said
+  // when the item is opened that way; after a re-claim on this page the entries never left.
+  const [openedWithRecoveredDraft] = useState(assignment.draft_recovered && restored === null);
+  // The reviewer can go back to what the API holds, for as long as nothing else was changed.
+  const [showingRestored, setShowingRestored] = useState(restored !== null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
@@ -124,7 +135,7 @@ export function Workspace({
   function onAssignmentRefused(error?: ApiError) {
     if (finished.current) return;
     autosave.stop();
-    writeBackup(storageKey, draftRef.current);
+    writeBackup(storageKey, draftRef.current, false);
     const explain = () => {
       if (finished.current) return;
       setHelpOpen(false);
@@ -225,6 +236,23 @@ export function Workspace({
   function changeScore(criterion: Criterion, change: Partial<DraftScore>) {
     clearError('value' in change ? valueField(criterion) : rationaleField(criterion));
     setDraft((current) => withScore(current, criterion, change));
+  }
+
+  /** Drop what this browser had kept and go back to the draft the API holds. */
+  function useSavedDraft() {
+    // Rendered at once, so that focus can go to the form as it now is: the first criterion,
+    // on its chosen value if it has one (a radio group is entered at the checked option).
+    flushSync(() => {
+      setShowingRestored(false);
+      setErrors({});
+      setFormError(null);
+      setDraft(saved);
+    });
+    const first = formRef.current?.querySelector('[data-criterion-index="0"]');
+    (
+      first?.querySelector<HTMLElement>('input:checked') ??
+      first?.querySelector<HTMLElement>('input')
+    )?.focus();
   }
 
   function changeComment(comment: string) {
@@ -405,9 +433,19 @@ export function Workspace({
             it now, or skip it again to leave it for another reviewer.
           </Alert>
         )}
-        {restored !== null && (
+        {openedWithRecoveredDraft && (
           <Alert tone="info">
-            Entries from this browser that had not been saved yet were restored.
+            You ran out of time on this item earlier. The draft you had saved then was restored.
+          </Alert>
+        )}
+        {showingRestored && (
+          <Alert tone="info" className={styles.restored}>
+            <span>Entries kept in this browser, which the server did not have, were restored.</span>
+            {!isEmptyDraft(saved) && (
+              <Button size="sm" onClick={useSavedDraft}>
+                Use the saved draft instead
+              </Button>
+            )}
           </Alert>
         )}
         <div className={styles.legend}>

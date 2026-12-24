@@ -5,8 +5,8 @@ The review workspace was built against MSW mocks and thirteen documented assumpt
 below replay the requests `frontend/src/api/hooks/{queue,assignments}.ts` sends and pin what the
 pages read from the answers, so a change on either side that breaks the other fails here.
 
-Tests marked ``xfail(strict=True)`` assert the correct behaviour for a defect of the M2
-integration report (`M2-D<n>`); they turn red when the defect is fixed: remove the marker then.
+``TestDefects`` holds the tests that were written as strict expected failures for the defects
+of the M2 integration report (`M2-D<n>`); the defects are fixed and the tests are ordinary ones.
 """
 
 from typing import Any
@@ -47,6 +47,7 @@ ASSIGNMENT_KEYS = {
     "criteria",
     "draft",
     "skipped_before",
+    "draft_recovered",
 }
 ITEM_KEYS = {"id", "external_id", "prompt", "response", "model_label", "metadata"}
 
@@ -542,12 +543,6 @@ class TestHostileScores:
 
 @pytest.mark.usefixtures("items")
 class TestDefects:
-    @pytest.mark.xfail(
-        strict=True,
-        reason="M2-D1: a draft saved before the lease ran out is not on the assignment the "
-        "reviewer gets when they claim the same item again, and the web app has dropped its own "
-        "copy by then (it only keeps unsaved edits). Fix here, or in the web app and delete this.",
-    )
     def test_claiming_the_same_item_again_after_the_lease_ran_out_brings_the_draft_back(
         self, as_user: ClientFactory, rita: User, project: Project, clock: FakeClock
     ) -> None:

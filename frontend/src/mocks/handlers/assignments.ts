@@ -98,6 +98,23 @@ export function claimableItems(projectId: number, userId: number): MockItem[] {
     .sort((a, b) => skipped(a) - skipped(b) || b.priority - a.priority || a.id - b.id);
 }
 
+/**
+ * What the reviewer had saved on their latest earlier assignment of the item, when that one
+ * ended without their doing (its lease ran out) and holds anything at all. A released item's
+ * draft was given up on purpose and stays discarded (SPEC 3.5.1).
+ */
+function draftLeftBehind(itemId: number, userId: number): Assignment['draft'] | null {
+  const previous = db.assignments
+    .filter((assignment) => assignment.item_id === itemId && assignment.reviewer_id === userId)
+    .sort((a, b) => b.id - a.id)[0];
+  if (previous?.status !== 'expired') return null;
+  const { scores, comment } = previous.draft;
+  const entered =
+    comment !== '' ||
+    Object.values(scores).some((score) => score.value !== null || score.rationale !== '');
+  return entered ? structuredClone(previous.draft) : null;
+}
+
 function leaseEnd(project: MockProject): string {
   const seconds = db.leaseSeconds ?? project.lease_minutes * 60;
   return new Date(Date.now() + seconds * 1000).toISOString();
@@ -126,6 +143,7 @@ export function toAssignment(assignment: MockAssignment): Assignment {
     criteria: criteriaOf(assignment.project_id).map(toCriterion),
     draft: assignment.draft,
     skipped_before: assignment.skipped_before,
+    draft_recovered: assignment.draft_recovered,
   };
 }
 
@@ -343,17 +361,19 @@ export const assignmentHandlers = [
     const item = claimableItems(project.id, user.id)[0];
     if (!item) return new HttpResponse(null, { status: 204 });
     item.slots_taken += 1;
+    const leftBehind = draftLeftBehind(item.id, user.id);
     const assignment: MockAssignment = {
       id: nextId(),
       item_id: item.id,
       project_id: project.id,
       reviewer_id: user.id,
       status: 'claimed',
-      draft: { scores: {}, comment: '' },
+      draft: leftBehind ?? { scores: {}, comment: '' },
       claimed_at: new Date().toISOString(),
       lease_expires_at: leaseEnd(project),
       submitted_at: null,
       skipped_before: skippedBy(item.id, user.id),
+      draft_recovered: leftBehind !== null,
     };
     db.assignments.push(assignment);
     return HttpResponse.json<Assignment>(toAssignment(assignment));

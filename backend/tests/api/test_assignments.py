@@ -44,6 +44,7 @@ ASSIGNMENT_KEYS = {
     "criteria",
     "draft",
     "skipped_before",
+    "draft_recovered",
 }
 
 
