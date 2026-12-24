@@ -42,10 +42,10 @@ _ACTIVE = text(
     """
 )
 
-# Steps 3 and 4 as one statement: pick and lock the best candidate, take a slot, insert the
-# assignment. The row lock taken by ``picked`` is held until the transaction ends.
-_TAKE_NEXT = """
-    WITH picked AS (
+# Step 3: the best claimable item for the reviewer, locked. ``ix_items_claimable`` holds exactly
+# the rows this can return, in this order, so the scan reads the index from its start and stops
+# at the first row that passes. Public because ``scripts/bench.py`` explains this very text.
+CANDIDATE_SCAN = """
         SELECT i.id FROM items i
         WHERE i.project_id = :project_id AND i.status = 'open'
           AND i.slots_taken < i.reviews_needed
@@ -56,7 +56,14 @@ _TAKE_NEXT = """
           )
         ORDER BY i.priority DESC, i.id
         LIMIT 1
-        FOR UPDATE OF i {on_locked}
+        FOR UPDATE OF i {on_locked}"""
+
+# Steps 3 and 4 as one statement: pick and lock the best candidate, take a slot, insert the
+# assignment. The row lock taken by ``picked`` is held until the transaction ends.
+_TAKE_NEXT = (
+    "WITH picked AS ("
+    + CANDIDATE_SCAN
+    + """
     ), taken AS (
         UPDATE items SET slots_taken = slots_taken + 1
         FROM picked WHERE items.id = picked.id
@@ -68,6 +75,7 @@ _TAKE_NEXT = """
     FROM taken
     RETURNING id
 """
+)
 _TAKE_NEXT_UNLOCKED = text(_TAKE_NEXT.format(on_locked="SKIP LOCKED"))
 _TAKE_NEXT_WAITING = text(_TAKE_NEXT.format(on_locked=""))
 
