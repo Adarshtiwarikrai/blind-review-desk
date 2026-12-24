@@ -134,7 +134,12 @@ class TestAccess:
 
         body = summary(as_user(make_user(is_admin=True)), project)
 
-        assert body == {"available_to_me": 2, "submitted_by_me": 0, "active_assignment_id": None}
+        assert body == {
+            "available_to_me": 2,
+            "skipped_by_me": 0,
+            "submitted_by_me": 0,
+            "active_assignment_id": None,
+        }
 
 
 @pytest.mark.usefixtures("rubric")
@@ -142,6 +147,7 @@ class TestSummary:
     def test_an_empty_queue(self, as_user: ClientFactory, rita: User, project: Project) -> None:
         assert summary(as_user(rita), project) == {
             "available_to_me": 0,
+            "skipped_by_me": 0,
             "submitted_by_me": 0,
             "active_assignment_id": None,
         }
@@ -156,6 +162,7 @@ class TestSummary:
         first = claimed(client, project)
         assert summary(client, project) == {
             "available_to_me": 2,
+            "skipped_by_me": 0,
             "submitted_by_me": 0,
             "active_assignment_id": first["id"],
         }
@@ -163,6 +170,7 @@ class TestSummary:
         client.post(assignment_url(first["id"], "submit"), json={"scores": scores_for(first)})
         assert summary(client, project) == {
             "available_to_me": 2,
+            "skipped_by_me": 0,
             "submitted_by_me": 1,
             "active_assignment_id": None,
         }
@@ -171,6 +179,7 @@ class TestSummary:
         client.post(assignment_url(second["id"], "release"))
         assert summary(client, project) == {
             "available_to_me": 2,
+            "skipped_by_me": 1,
             "submitted_by_me": 1,
             "active_assignment_id": None,
         }
@@ -236,7 +245,12 @@ class TestSummary:
         clock.advance(minutes=31)
 
         # The item is full on paper; the next claim will free it, for either reviewer.
-        expected = {"available_to_me": 1, "submitted_by_me": 0, "active_assignment_id": None}
+        expected = {
+            "available_to_me": 1,
+            "skipped_by_me": 0,
+            "submitted_by_me": 0,
+            "active_assignment_id": None,
+        }
         assert summary(ravi_client, project) == expected
         assert summary(rita_client, project) == expected
         # Reading the summary changed nothing.
@@ -285,6 +299,7 @@ class TestSummary:
 
         assert summary(rita_client, project) == {
             "available_to_me": 0,
+            "skipped_by_me": 0,
             "submitted_by_me": 1,
             "active_assignment_id": None,
         }
@@ -334,6 +349,7 @@ class TestSummary:
 
         assert summary(client, project) == {
             "available_to_me": 0,
+            "skipped_by_me": 0,
             "submitted_by_me": 1,
             "active_assignment_id": None,
         }
@@ -359,6 +375,7 @@ class TestSummary:
 
         assert summary(rita_client, project) == {
             "available_to_me": 2,
+            "skipped_by_me": 0,
             "submitted_by_me": 0,
             "active_assignment_id": None,
         }
@@ -389,4 +406,9 @@ class TestSummary:
         body = summary(client, large)
 
         assert queries.count == small
-        assert body == {"available_to_me": 75, "submitted_by_me": 5, "active_assignment_id": None}
+        assert body == {
+            "available_to_me": 75,
+            "skipped_by_me": 0,
+            "submitted_by_me": 5,
+            "active_assignment_id": None,
+        }

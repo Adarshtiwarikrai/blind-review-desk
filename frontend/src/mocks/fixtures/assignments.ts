@@ -12,6 +12,8 @@ export interface MockAssignment {
   claimed_at: string;
   lease_expires_at: string;
   submitted_at: string | null;
+  /** The reviewer had released this item before they were handed it again. */
+  skipped_before: boolean;
 }
 
 export const RITA_ID = 4;
@@ -36,6 +38,7 @@ function submitted(id: number, item_id: number, day: number): MockAssignment {
     claimed_at: at(10),
     lease_expires_at: at(40),
     submitted_at: at(18),
+    skipped_before: false,
   };
 }
 

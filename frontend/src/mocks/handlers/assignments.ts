@@ -65,8 +65,23 @@ export function reclaimExpiredLeases(projectId: number): void {
   }
 }
 
-/** What `userId` could claim, best first: open, a slot free, not reviewed by them already. */
+/** Whether `userId` released ("skipped") the item at some point. */
+export function skippedBy(itemId: number, userId: number): boolean {
+  return db.assignments.some(
+    (assignment) =>
+      assignment.item_id === itemId &&
+      assignment.reviewer_id === userId &&
+      assignment.status === 'released',
+  );
+}
+
+/**
+ * What `userId` could claim, in the order a claim hands it out: open, a slot free, not reviewed
+ * by them already; best first, but everything they skipped before comes after everything else
+ * (SPEC 3.5.1).
+ */
 export function claimableItems(projectId: number, userId: number): MockItem[] {
+  const skipped = (item: MockItem) => Number(skippedBy(item.id, userId));
   return db.items
     .filter(
       (item) =>
@@ -80,7 +95,7 @@ export function claimableItems(projectId: number, userId: number): MockItem[] {
             (assignment.status === 'claimed' || assignment.status === 'submitted'),
         ),
     )
-    .sort((a, b) => b.priority - a.priority || a.id - b.id);
+    .sort((a, b) => skipped(a) - skipped(b) || b.priority - a.priority || a.id - b.id);
 }
 
 function leaseEnd(project: MockProject): string {
@@ -110,6 +125,7 @@ export function toAssignment(assignment: MockAssignment): Assignment {
     },
     criteria: criteriaOf(assignment.project_id).map(toCriterion),
     draft: assignment.draft,
+    skipped_before: assignment.skipped_before,
   };
 }
 
@@ -337,6 +353,7 @@ export const assignmentHandlers = [
       claimed_at: new Date().toISOString(),
       lease_expires_at: leaseEnd(project),
       submitted_at: null,
+      skipped_before: skippedBy(item.id, user.id),
     };
     db.assignments.push(assignment);
     return HttpResponse.json<Assignment>(toAssignment(assignment));

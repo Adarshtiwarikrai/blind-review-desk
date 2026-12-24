@@ -156,11 +156,12 @@ Nominal: `scale_min = 0`, one label per value, labels mandatory.
 
 **assignments**: `id`, `item_id fk`, `project_id fk` (denormalised), `reviewer_id fk users (restrict)`,
 `status assignment_status` (`claimed|submitted|released|expired`), `draft jsonb default '{}'`, `comment text default ''`,
-`claimed_at`, `lease_expires_at`, `submitted_at null`, `duration_seconds int null`.
+`claimed_at`, `lease_expires_at`, `submitted_at null`, `duration_seconds int null`, `skipped_before bool default false`.
 - `uq_assign_item_reviewer UNIQUE (item_id, reviewer_id) WHERE status IN ('claimed','submitted')`.
 - `uq_assign_one_active UNIQUE (project_id, reviewer_id) WHERE status = 'claimed'`.
 - `ix_assign_leases (project_id, lease_expires_at) WHERE status = 'claimed'`.
 - `ix_assign_history (reviewer_id, project_id, submitted_at DESC, id DESC) WHERE status = 'submitted'`.
+- `ix_assign_item_reviewer (item_id, reviewer_id, id)`: every assignment a reviewer had on an item (claim, 3.5.1).
 
 **scores**: `id`, `assignment_id fk`, `item_id fk`, `criterion_id fk`, `reviewer_id fk users (restrict)`,
 `value smallint not null`, `rationale text default ''`. Unique `(assignment_id, criterion_id)`.
@@ -222,13 +223,13 @@ Conventions (apply to every endpoint):
 | GET | `/projects/{pid}/imports` | Import history, paginated | owner |
 | GET | `/projects/{pid}/items` | Filters `status`, `model_label`, `q` (external_id prefix); paginated | owner, adjudicator |
 | GET | `/projects/{pid}/items/{iid}` | Item with all submitted reviews and final scores | owner, adjudicator |
-| GET | `/projects/{pid}/queue/summary` | `{available_to_me, submitted_by_me, active_assignment_id}` | reviewer |
+| GET | `/projects/{pid}/queue/summary` | `{available_to_me, skipped_by_me, submitted_by_me, active_assignment_id}` | reviewer |
 | POST | `/projects/{pid}/assignments/claim` | Claim next item (section 3.5.1). 200 assignment, or 204 when nothing is claimable | reviewer |
 | GET | `/projects/{pid}/assignments/mine` | Caller's submitted reviews, newest first, paginated | reviewer |
 | GET | `/assignments/{aid}` | Assignment with item (model label omitted when blind), criteria, draft | assignee |
 | PUT | `/assignments/{aid}/draft` | Save `{scores: {criterion_id: {value, rationale}}, comment}`; partial allowed | assignee |
 | POST | `/assignments/{aid}/heartbeat` | Extend lease to now + `lease_minutes` | assignee |
-| POST | `/assignments/{aid}/release` | Give the item back; 204 | assignee |
+| POST | `/assignments/{aid}/release` | Give the item back ("Skip", section 3.5.1); 204 | assignee |
 | POST | `/assignments/{aid}/submit` | Validate and persist scores (section 3.5.2) | assignee |
 | GET | `/projects/{pid}/adjudication` | Contested items sorted by disagreement desc, paginated | adjudicator |
 | GET | `/projects/{pid}/adjudication/{iid}` | Item, model label, every review with reviewer names | adjudicator |
@@ -266,7 +267,8 @@ interface DraftScore { value: number | null; rationale: string }
 interface Assignment { id: number; project_id: number; status: 'claimed'|'submitted'|'released'|'expired';
   lease_expires_at: string; claimed_at: string; submitted_at: string | null;
   item: { id: number; external_id: string; prompt: string; response: string; model_label: string | null; metadata: Record<string, unknown> };
-  criteria: Criterion[]; draft: { scores: Record<string, DraftScore>; comment: string } }
+  criteria: Criterion[]; draft: { scores: Record<string, DraftScore>; comment: string };
+  skipped_before: boolean }
 interface AgreementStats { stats_version: number; computed_at: string; cached: boolean;
   criteria: { criterion_id: number; key: string; kind: 'ordinal'|'nominal'; alpha: number | null;
     alpha_reason: null | 'insufficient_data' | 'no_variation'; n_items: number; n_ratings: number;
@@ -425,7 +427,8 @@ entry per problem, in rubric order, unknown keys last.
 before):
 
 ```ts
-interface QueueSummary { available_to_me: number; submitted_by_me: number; active_assignment_id: number | null }
+interface QueueSummary { available_to_me: number; skipped_by_me: number; submitted_by_me: number;
+  active_assignment_id: number | null }
 interface DraftInput { scores?: Record<string, { value?: number | null; rationale?: string }>; comment?: string }
 interface SubmitInput { scores: Record<string, { value: number; rationale?: string }>; comment?: string }
 interface ReviewSummary { id: number; item: { id: number; external_id: string }; submitted_at: string }
@@ -433,40 +436,59 @@ interface ReviewSummary { id: number; item: { id: number; external_id: string };
 
 `draft.scores` of an answer holds exactly the criteria that were saved (possibly none), each as
 `{value: number | null, rationale: string}`. `available_to_me` counts every item a claim could hand the caller now, the
-item they are holding excluded.
+item they are holding excluded; `skipped_by_me` says how many of those the caller has skipped before (3.5.1).
 
 ### 3.5 Key algorithms
 
 #### 3.5.1 Claim: concurrent, overlap-aware assignment
 
 Goal: with R reviewers claiming at once, each item gets at most `reviews_needed` active reviewers, no reviewer gets an item twice,
-no reviewer blocks another, and abandoned items return to the pool. All of this in one transaction, `READ COMMITTED`:
+no reviewer blocks another, abandoned items return to the pool, and an item a reviewer skipped is not the next one they are
+handed. All of this in one transaction, `READ COMMITTED`:
 
 1. Reclaim expired leases for this project:
    `UPDATE assignments SET status='expired' WHERE project_id=:pid AND status='claimed' AND lease_expires_at < now() RETURNING item_id`,
    then decrement `items.slots_taken` for the returned ids (ordered by id to avoid deadlocks).
 2. If the caller already has a `claimed` assignment in this project, return it (the endpoint is idempotent).
-3. Pick and lock one candidate:
+3. Pick and lock one candidate the caller has not skipped:
    ```sql
    SELECT i.id FROM items i
    WHERE i.project_id = :pid AND i.status = 'open' AND i.slots_taken < i.reviews_needed
      AND NOT EXISTS (SELECT 1 FROM assignments a
-                     WHERE a.item_id = i.id AND a.reviewer_id = :uid AND a.status IN ('claimed','submitted'))
+                     WHERE a.item_id = i.id AND a.reviewer_id = :uid
+                       AND a.status IN ('claimed','submitted','released'))
    ORDER BY i.priority DESC, i.id
    LIMIT 1
    FOR UPDATE OF i SKIP LOCKED;
    ```
-4. No row: return 204. Otherwise `UPDATE items SET slots_taken = slots_taken + 1` and insert the assignment with
-   `lease_expires_at = now() + lease_minutes`.
+   No row: the same statement once more without `SKIP LOCKED`, because the last claimable item may merely be locked by a
+   claimer who is about to leave a slot free.
+4. Still no row: the pick runs a last time with `a.status IN ('claimed','submitted')`, which lets the caller's own
+   skipped items back in (see "Skip" below). No row then: return 204.
+5. `UPDATE items SET slots_taken = slots_taken + 1` and insert the assignment with
+   `lease_expires_at = now() + lease_minutes` and `skipped_before` (true when step 4 found the item).
+
+**Skip.** Releasing an item means "someone else, or later", decided at the Milestone 2 review: the next claim hands the
+reviewer another item, and other reviewers are offered the released item first in line, as before. The reviewer's own
+skipped items stay behind every other item for them, however often they skip, with no cool-down that could expire in
+between. They are not excluded for good, for two reasons: an item must not become unreviewable because the few reviewers
+of a project all skipped it once, and a queue must not look empty while work is left. So when nothing else is claimable
+for a reviewer, the claim hands a skipped item back, marked `skipped_before: true`; the client says that it is back
+because nothing else is left, and does not claim again automatically when it is skipped once more. `queue/summary`
+counts such items in `available_to_me` and separately in `skipped_by_me`. A lease that ran out is not a skip: that
+item is first in line for the same reviewer again.
 
 Why it is correct: the row lock from step 3 is held until commit, so `slots_taken` cannot be over-incremented;
 `SKIP LOCKED` makes concurrent claimers take different rows instead of queueing; the two partial unique indexes are the
-last line of defence (a violation is caught and retried once, then 409 `claim_conflict`).
+last line of defence (a violation is caught and retried once, then 409 `claim_conflict`). The waiting pick of step 3 only
+runs when the fast one finds nothing and waits for one row lock at a time, held by a transaction that never waits for a
+claimer in turn, so it is bounded and cannot deadlock.
 
 Performance statement (must appear in `docs/backend.md`): the scan uses `ix_items_claimable`, a partial index that
 contains only claimable rows, so cost is O(log n + s) where s is the number of leading rows skipped because they are locked
-or already reviewed by the caller. s is bounded by (concurrent claimers + items the caller reviewed that still have open slots),
-not by table size. `EXPLAIN (ANALYZE, BUFFERS)` output at 50,000 items must be pasted into the doc and must show an
+or already reviewed or released by the caller. s is bounded by (concurrent claimers + items the caller reviewed or skipped
+that still have open slots), not by table size. The "reviewed or released by the caller" check is one probe of
+`ix_assign_item_reviewer` per candidate. `EXPLAIN (ANALYZE, BUFFERS)` output at 50,000 items must be pasted into the doc and must show an
 Index Scan on `ix_items_claimable`, no Seq Scan.
 
 Release (`/release`) sets status `released` and decrements `slots_taken`. Heartbeat only moves `lease_expires_at`.

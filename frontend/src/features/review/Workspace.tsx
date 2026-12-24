@@ -399,6 +399,12 @@ export function Workspace({
             </Button>
           </Alert>
         )}
+        {assignment.skipped_before && (
+          <Alert tone="info">
+            You skipped this item earlier. It is back because no other item is left for you. Review
+            it now, or skip it again to leave it for another reviewer.
+          </Alert>
+        )}
         {restored !== null && (
           <Alert tone="info">
             Entries from this browser that had not been saved yet were restored.
@@ -487,8 +493,8 @@ export function Workspace({
         onConfirm={skip}
       >
         <p>
-          The item goes back to the queue for any reviewer, and what you entered for it is
-          discarded.
+          The item goes back to the queue for other reviewers, and what you entered for it is
+          discarded. You are handed it again only when no other item is left for you.
         </p>
       </ConfirmDialog>
     </div>

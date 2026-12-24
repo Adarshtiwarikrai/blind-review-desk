@@ -43,7 +43,7 @@ sys.path.insert(0, str(BACKEND_ROOT))
 from app import security  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.deps import CSRF_HEADER, CSRF_HEADER_VALUE, SESSION_COOKIE  # noqa: E402
-from app.repos.assignments import CANDIDATE_SCAN  # noqa: E402
+from app.repos.assignments import CANDIDATE_SCAN, NOT_SKIPPED  # noqa: E402
 
 API = "/api/v1"
 HEADERS = {CSRF_HEADER: CSRF_HEADER_VALUE, "Content-Type": "application/json"}
@@ -175,7 +175,10 @@ def analyze(engine: Engine) -> None:
 
 def explain_candidate_scan(engine: Engine, world: World) -> str:
     """EXPLAIN (ANALYZE, BUFFERS) of step 3 of the claim, as the application runs it."""
-    statement = text("EXPLAIN (ANALYZE, BUFFERS) " + CANDIDATE_SCAN.format(on_locked="SKIP LOCKED"))
+    statement = text(
+        "EXPLAIN (ANALYZE, BUFFERS) "
+        + CANDIDATE_SCAN.format(kept_away_by=NOT_SKIPPED, on_locked="SKIP LOCKED")
+    )
     with engine.connect() as db:
         rows = db.execute(
             statement, {"project_id": world.project_id, "reviewer_id": world.reviewer_ids[0]}

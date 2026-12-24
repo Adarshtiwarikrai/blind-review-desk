@@ -80,6 +80,9 @@ class AssignmentOut(BaseModel):
     item: AssignmentItem
     criteria: list[CriterionOut]
     draft: DraftOut
+    # The caller released ("skipped") this item earlier; it came back because nothing else was
+    # left for them.
+    skipped_before: bool
 
 
 class ReviewedItem(BaseModel):

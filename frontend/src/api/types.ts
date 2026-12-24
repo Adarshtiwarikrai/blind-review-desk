@@ -192,12 +192,19 @@ export interface Assignment {
   };
   criteria: Criterion[];
   draft: { scores: Record<string, DraftScore>; comment: string };
+  /**
+   * The caller released ("skipped") this item earlier. A claim hands such an item out only when
+   * nothing else is left for them (SPEC 3.5.1).
+   */
+  skipped_before: boolean;
 }
 
 /** Answer of `GET /projects/{pid}/queue/summary`: what is waiting for the calling reviewer. */
 export interface QueueSummary {
   /** Items a claim could hand the caller now; the one they are holding is not counted. */
   available_to_me: number;
+  /** How many of those the caller skipped before; a claim hands them out last. */
+  skipped_by_me: number;
   submitted_by_me: number;
   /** The caller's claim in this project whose lease still runs, or `null`. */
   active_assignment_id: number | null;

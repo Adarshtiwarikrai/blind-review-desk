@@ -44,7 +44,10 @@ _ACTIVE = text(
 
 # Step 3: the best claimable item for the reviewer, locked. ``ix_items_claimable`` holds exactly
 # the rows this can return, in this order, so the scan reads the index from its start and stops
-# at the first row that passes. Public because ``scripts/bench.py`` explains this very text.
+# at the first row that passes. ``{kept_away_by}`` lists the statuses of the reviewer's own
+# earlier assignments that keep an item away from them: always the live ones, and in the first
+# passes also 'released', so an item they skipped is not the next one they get.
+# Public because ``scripts/bench.py`` explains this very text.
 CANDIDATE_SCAN = """
         SELECT i.id FROM items i
         WHERE i.project_id = :project_id AND i.status = 'open'
@@ -52,11 +55,13 @@ CANDIDATE_SCAN = """
           AND NOT EXISTS (
               SELECT 1 FROM assignments a
               WHERE a.item_id = i.id AND a.reviewer_id = :reviewer_id
-                AND a.status IN ('claimed', 'submitted')
+                AND a.status IN ({kept_away_by})
           )
         ORDER BY i.priority DESC, i.id
         LIMIT 1
         FOR UPDATE OF i {on_locked}"""
+NOT_SKIPPED = "'claimed', 'submitted', 'released'"
+INCLUDING_SKIPPED = "'claimed', 'submitted'"
 
 # Steps 3 and 4 as one statement: pick and lock the best candidate, take a slot, insert the
 # assignment. The row lock taken by ``picked`` is held until the transaction ends.
@@ -70,14 +75,27 @@ _TAKE_NEXT = (
         RETURNING items.id
     )
     INSERT INTO assignments
-        (item_id, project_id, reviewer_id, status, claimed_at, lease_expires_at)
-    SELECT id, :project_id, :reviewer_id, 'claimed'::assignment_status, :now, :lease_expires_at
+        (item_id, project_id, reviewer_id, status, claimed_at, lease_expires_at, skipped_before)
+    SELECT id, :project_id, :reviewer_id, 'claimed'::assignment_status, :now, :lease_expires_at,
+           {skipped_before}
     FROM taken
     RETURNING id
 """
 )
-_TAKE_NEXT_UNLOCKED = text(_TAKE_NEXT.format(on_locked="SKIP LOCKED"))
-_TAKE_NEXT_WAITING = text(_TAKE_NEXT.format(on_locked=""))
+# An item nobody released cannot have been skipped; only the last pass has to look.
+_SKIPPED_BEFORE = """EXISTS (
+               SELECT 1 FROM assignments r
+               WHERE r.item_id = taken.id AND r.reviewer_id = :reviewer_id
+                 AND r.status = 'released')"""
+_TAKE_FRESH_UNLOCKED = text(
+    _TAKE_NEXT.format(kept_away_by=NOT_SKIPPED, on_locked="SKIP LOCKED", skipped_before="false")
+)
+_TAKE_FRESH_WAITING = text(
+    _TAKE_NEXT.format(kept_away_by=NOT_SKIPPED, on_locked="", skipped_before="false")
+)
+_TAKE_ANY_WAITING = text(
+    _TAKE_NEXT.format(kept_away_by=INCLUDING_SKIPPED, on_locked="", skipped_before=_SKIPPED_BEFORE)
+)
 
 
 def reclaim_expired(db: Session, *, project_id: int, now: datetime) -> None:
@@ -112,14 +130,19 @@ def take_next(
     now: datetime,
     lease_expires_at: datetime,
     wait: bool,
+    include_skipped: bool = False,
 ) -> int | None:
     """Claim the best claimable item for the reviewer; the id of the new assignment, or ``None``.
 
     Without ``wait`` rows locked by other claimers are skipped, so concurrent claimers take
     different rows instead of queueing. With ``wait`` the statement blocks on a locked candidate
-    and re-checks it once the other transaction ends.
+    and re-checks it once the other transaction ends. Items the reviewer released before are
+    candidates only with ``include_skipped`` (which always waits: it is the last resort).
     """
-    statement = _TAKE_NEXT_WAITING if wait else _TAKE_NEXT_UNLOCKED
+    if include_skipped:
+        statement = _TAKE_ANY_WAITING
+    else:
+        statement = _TAKE_FRESH_WAITING if wait else _TAKE_FRESH_UNLOCKED
     found: int | None = db.execute(
         statement,
         {

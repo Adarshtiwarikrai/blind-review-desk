@@ -100,6 +100,7 @@ describe('review workspace', () => {
       claimed_at: '2026-03-02T08:50:00Z',
       lease_expires_at: '2026-03-02T09:20:00Z',
       submitted_at: null,
+      skipped_before: false,
     });
     await openWorkspace();
 

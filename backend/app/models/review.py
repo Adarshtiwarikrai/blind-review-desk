@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     DateTime,
     Enum,
     ForeignKey,
@@ -62,6 +63,9 @@ class Assignment(Base):
             text("id DESC"),
             postgresql_where=text("status = 'submitted'"),
         ),
+        # Every assignment of a reviewer on an item, in the order they were made: "did they
+        # release this item before?" (claim) reads it.
+        Index("ix_assign_item_reviewer", "item_id", "reviewer_id", "id"),
     )
 
     id: Mapped[BigIntPk]
@@ -80,6 +84,8 @@ class Assignment(Base):
     lease_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     duration_seconds: Mapped[int | None] = mapped_column(Integer)
+    # The reviewer had released ("skipped") this item before they were handed it again.
+    skipped_before: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
 
 class Score(Base):
