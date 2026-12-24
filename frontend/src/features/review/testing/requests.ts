@@ -4,26 +4,39 @@ import { server } from '../../../mocks/server';
 
 export interface SeenRequest {
   method: string;
+  /** Path below `/api/v1`. */
   path: string;
   /** The parsed JSON body, or `undefined` when the request has none. */
   body: unknown;
 }
 
+export interface RequestLog {
+  /** Every request of the current test, in the order they were sent. */
+  all: SeenRequest[];
+  /** Requests still on their way to an answer. */
+  pending: () => number;
+  /** The requests to one endpoint, for example `to('PUT', /\/draft$/)`. */
+  to: (method: string, path: RegExp | string) => SeenRequest[];
+}
+
 /**
- * Every request the app makes during a test of this file, in order, with its JSON body: what a
+ * Records every request the app makes during the tests of a file, with its JSON body: what a
  * test needs to assert the exact payload of a call, or that a call was never made. Call it once
  * at the top of a test file.
  */
-export function recordRequests(): SeenRequest[] {
-  const seen: SeenRequest[] = [];
+export function recordRequests(): RequestLog {
+  const all: SeenRequest[] = [];
+  const inFlight = new Set<string>();
+
   beforeAll(() => {
-    server.events.on('request:start', ({ request }) => {
+    server.events.on('request:start', ({ request, requestId }) => {
       const entry: SeenRequest = {
         method: request.method,
         path: new URL(request.url).pathname.replace('/api/v1', ''),
         body: undefined,
       };
-      seen.push(entry);
+      all.push(entry);
+      inFlight.add(requestId);
       void request
         .clone()
         .text()
@@ -31,9 +44,23 @@ export function recordRequests(): SeenRequest[] {
           if (text !== '') entry.body = JSON.parse(text) as unknown;
         });
     });
+    server.events.on('request:end', ({ requestId }) => {
+      inFlight.delete(requestId);
+    });
   });
   afterEach(() => {
-    seen.length = 0;
+    all.length = 0;
+    inFlight.clear();
   });
-  return seen;
+
+  return {
+    all,
+    pending: () => inFlight.size,
+    to: (method, path) =>
+      all.filter(
+        (request) =>
+          request.method === method &&
+          (typeof path === 'string' ? request.path === path : path.test(request.path)),
+      ),
+  };
 }

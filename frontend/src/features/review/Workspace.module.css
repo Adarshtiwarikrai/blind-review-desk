@@ -1,0 +1,62 @@
+.page {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* One column by default; two panes from 900 px (--breakpoint-two-pane) up. */
+.panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+@media (min-width: 900px) {
+  .panes {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+}
+
+.rubric {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.rubricHeader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.heading {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+}
+
+.progress {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+
+.progress progress {
+  width: 6rem;
+  accent-color: var(--color-accent);
+}
+
+.legend {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.criteria {
+  display: grid;
+  gap: var(--space-3);
+}

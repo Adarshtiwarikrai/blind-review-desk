@@ -98,7 +98,7 @@ describe('reviewer home', () => {
     renderApp('/projects/1/review');
 
     expect(await screen.findByText(/has not been published yet/i)).toBeInTheDocument();
-    expect(requests.filter(({ path }) => path.includes('/queue/'))).toEqual([]);
+    expect(requests.all.filter(({ path }) => path.includes('/queue/'))).toEqual([]);
   });
 
   it('keeps the history reachable but hands out nothing in an archived project', async () => {
@@ -126,7 +126,7 @@ describe('reviewer home', () => {
         name: 'Review',
       }),
     ).not.toBeInTheDocument();
-    expect(requests.filter(({ path }) => /queue|assignments/.test(path))).toEqual([]);
+    expect(requests.all.filter(({ path }) => /queue|assignments/.test(path))).toEqual([]);
     await expectNoAxeViolations(container);
   });
 
