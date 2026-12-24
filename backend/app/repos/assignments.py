@@ -209,3 +209,58 @@ def bump_stats_version(db: Session, project_id: int) -> None:
         text("UPDATE projects SET stats_version = stats_version + 1 WHERE id = :project_id"),
         {"project_id": project_id},
     )
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryRow:
+    id: int
+    item_id: int
+    external_id: str
+    submitted_at: datetime
+
+
+# ix_assign_history (reviewer_id, project_id, submitted_at DESC, id DESC) WHERE status =
+# 'submitted' serves both the filter and the order, so a page costs the same at any depth.
+_HISTORY = """
+    SELECT a.id, a.item_id, i.external_id, a.submitted_at
+    FROM assignments a JOIN items i ON i.id = a.item_id
+    WHERE a.reviewer_id = :reviewer_id AND a.project_id = :project_id
+      AND a.status = 'submitted' {after}
+    ORDER BY a.submitted_at DESC, a.id DESC
+    LIMIT :limit
+"""
+_HISTORY_FIRST = text(_HISTORY.format(after=""))
+_HISTORY_NEXT = text(
+    _HISTORY.format(after="AND (a.submitted_at, a.id) < (:before_time, :before_id)")
+)
+
+
+def list_submitted(
+    db: Session,
+    *,
+    project_id: int,
+    reviewer_id: int,
+    before: tuple[datetime, int] | None,
+    limit: int,
+) -> list[HistoryRow]:
+    """The reviewer's submitted assignments with their item, newest first, in one query."""
+    parameters: dict[str, Any] = {
+        "project_id": project_id,
+        "reviewer_id": reviewer_id,
+        "limit": limit,
+    }
+    if before is None:
+        rows = db.execute(_HISTORY_FIRST, parameters)
+    else:
+        rows = db.execute(
+            _HISTORY_NEXT, parameters | {"before_time": before[0], "before_id": before[1]}
+        )
+    return [
+        HistoryRow(
+            id=row.id,
+            item_id=row.item_id,
+            external_id=row.external_id,
+            submitted_at=row.submitted_at,
+        )
+        for row in rows
+    ]

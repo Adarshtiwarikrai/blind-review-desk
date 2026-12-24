@@ -1,8 +1,12 @@
-from fastapi import APIRouter, Response
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Response
 
 from app.deps import Clock, DbSession, PathId, Reviewer, SignedIn
 from app.errors import error_responses
-from app.schemas.assignments import AssignmentOut, DraftIn, SubmitIn
+from app.pagination import Page, PageParams, page_params
+from app.repos.assignments import HistoryRow
+from app.schemas.assignments import AssignmentOut, DraftIn, ReviewSummary, SubmitIn
 from app.schemas.criteria import CriterionOut
 from app.services import assignments as assignments_service
 from app.services.assignments import AssignmentView
@@ -52,6 +56,30 @@ def claim(access: Reviewer, db: DbSession, clock: Clock) -> AssignmentOut | Resp
         db, project=access.project, reviewer_id=access.user.id, now=clock
     )
     return Response(status_code=204) if view is None else _to_out(view)
+
+
+def _to_summary(row: HistoryRow) -> ReviewSummary:
+    return ReviewSummary.model_validate(
+        {
+            "id": row.id,
+            "item": {"id": row.item_id, "external_id": row.external_id},
+            "submitted_at": row.submitted_at,
+        }
+    )
+
+
+@project_router.get(
+    "/mine",
+    response_model=Page[ReviewSummary],
+    summary="The caller's submitted reviews in the project, newest first",
+    responses=error_responses(400, 401, 403, 404, 422),
+)
+def list_mine(
+    access: Reviewer, db: DbSession, page: Annotated[PageParams, Depends(page_params)]
+) -> Page[ReviewSummary]:
+    return assignments_service.list_mine(
+        db, project_id=access.project.id, reviewer_id=access.user.id, page=page
+    ).to_page(_to_summary)
 
 
 @router.get(

@@ -13,9 +13,10 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError, ErrorDetail
 from app.models import Assignment, Criterion, Item, Project
+from app.pagination import PageParams, Slice, cut_page, decode_time_cursor, encode_time_cursor
 from app.repos import assignments as assignments_repo
 from app.repos import criteria as criteria_repo
-from app.repos.assignments import Owned
+from app.repos.assignments import HistoryRow, Owned
 from app.schemas.assignments import DraftIn, SubmitIn
 from app.services import disagreement
 from app.services.disagreement import CriterionRatings
@@ -317,3 +318,17 @@ def submit(
     assignments_repo.bump_stats_version(db, owned.project.id)
     db.commit()
     return _view(db, owned, criteria)
+
+
+def list_mine(
+    db: Session, *, project_id: int, reviewer_id: int, page: PageParams
+) -> Slice[HistoryRow]:
+    """The caller's submitted reviews in the project, newest first."""
+    rows = assignments_repo.list_submitted(
+        db,
+        project_id=project_id,
+        reviewer_id=reviewer_id,
+        before=decode_time_cursor(page.cursor),
+        limit=page.limit + 1,
+    )
+    return cut_page(rows, page.limit, lambda row: encode_time_cursor(row.submitted_at, row.id))

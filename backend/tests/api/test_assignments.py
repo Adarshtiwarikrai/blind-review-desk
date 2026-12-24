@@ -1387,3 +1387,181 @@ class TestRelease:
         assert first.status_code == 204
         assert (second.status_code, error_code(second)) == (409, "assignment_closed")
         assert item_row(db, item.id).slots_taken == 1
+
+
+def mine_url(project: Project) -> str:
+    return f"/api/v1/projects/{project.id}/assignments/mine"
+
+
+def reviewed(client: TestClient, project: Project) -> dict[str, Any]:
+    """Claim the next item and submit a complete review of it."""
+    assignment = claimed(client, project)
+    response = client.post(
+        assignment_url(assignment["id"], "submit"), json={"scores": scores_for(assignment)}
+    )
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+@pytest.mark.usefixtures("rubric")
+class TestMine:
+    def test_signed_out_is_401(self, api: TestClient, project: Project) -> None:
+        response = api.get(mine_url(project))
+
+        assert (response.status_code, error_code(response)) == (401, "unauthenticated")
+
+    @pytest.mark.parametrize("role", ["owner", "adjudicator"])
+    def test_members_who_are_not_reviewers_get_403(
+        self, as_user: ClientFactory, project: Project, role: str, request: pytest.FixtureRequest
+    ) -> None:
+        response = as_user(request.getfixturevalue(role)).get(mine_url(project))
+
+        assert (response.status_code, error_code(response)) == (403, "forbidden")
+
+    def test_non_member_gets_404(
+        self, as_user: ClientFactory, make_user: UserFactory, project: Project
+    ) -> None:
+        response = as_user(make_user()).get(mine_url(project))
+
+        assert (response.status_code, error_code(response)) == (404, "not_found")
+
+    def test_no_reviews_yet(self, as_user: ClientFactory, rita: User, project: Project) -> None:
+        response = as_user(rita).get(mine_url(project))
+
+        assert response.status_code == 200
+        assert response.json() == {"items": [], "next_cursor": None}
+
+    def test_lists_only_the_callers_submitted_reviews_of_this_project_newest_first(
+        self,
+        as_user: ClientFactory,
+        make_project: ProjectFactory,
+        rita: User,
+        ravi: User,
+        owner: User,
+        project: Project,
+        db: Session,
+        clock: FakeClock,
+    ) -> None:
+        other = make_project(owner, status="active", reviewers=(rita,))
+        add_criterion(db, other)
+        add_items(db, other, owner, 1)
+        add_items(db, project, owner, 5, model_label="secret-model")
+        rita_client, ravi_client = as_user(rita), as_user(ravi)
+
+        first = reviewed(rita_client, project)
+        clock.advance(minutes=1)
+        reviewed(ravi_client, project)
+        reviewed(rita_client, other)
+        clock.advance(minutes=1)
+        second = reviewed(rita_client, project)
+        clock.advance(minutes=1)
+        released = claimed(rita_client, project)
+        rita_client.post(assignment_url(released["id"], "release"))
+        claimed(rita_client, project)
+
+        response = rita_client.get(mine_url(project))
+
+        assert response.json() == {
+            "items": [
+                {
+                    "id": second["id"],
+                    "item": {
+                        "id": second["item"]["id"],
+                        "external_id": second["item"]["external_id"],
+                    },
+                    "submitted_at": second["submitted_at"],
+                },
+                {
+                    "id": first["id"],
+                    "item": {
+                        "id": first["item"]["id"],
+                        "external_id": first["item"]["external_id"],
+                    },
+                    "submitted_at": first["submitted_at"],
+                },
+            ],
+            "next_cursor": None,
+        }
+        assert "secret-model" not in response.text
+
+    def test_walking_by_cursor_yields_every_review_once_newest_first(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        owner: User,
+        project: Project,
+        db: Session,
+        clock: FakeClock,
+    ) -> None:
+        add_items(db, project, owner, 9)
+        client = as_user(rita)
+        done = []
+        for number in range(7):
+            # Two pairs share a timestamp, so the id has to break the tie.
+            if number not in (2, 5):
+                clock.advance(seconds=30)
+            done.append(reviewed(client, project)["id"])
+
+        seen: list[int] = []
+        cursor: str | None = None
+        pages = 0
+        while True:
+            params: dict[str, str | int] = {"limit": 2} | ({"cursor": cursor} if cursor else {})
+            page = client.get(mine_url(project), params=params).json()
+            seen += [row["id"] for row in page["items"]]
+            pages += 1
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+            if pages == 2:
+                # Reviews finished during the walk are newer than the cursor: they neither
+                # repeat a row nor hide one.
+                clock.advance(seconds=30)
+                reviewed(client, project)
+
+        assert seen == list(reversed(done))
+        assert pages == 4
+
+    def test_a_page_costs_the_same_number_of_queries_whatever_its_size(
+        self,
+        as_user: ClientFactory,
+        rita: User,
+        owner: User,
+        project: Project,
+        db: Session,
+        queries: QueryCounter,
+    ) -> None:
+        add_items(db, project, owner, 12)
+        client = as_user(rita)
+        for _ in range(12):
+            reviewed(client, project)
+
+        queries.reset()
+        client.get(mine_url(project), params={"limit": 1})
+        small = queries.count
+        queries.reset()
+        page = client.get(mine_url(project), params={"limit": 12}).json()
+
+        assert len(page["items"]) == 12
+        assert queries.count == small
+
+    @pytest.mark.parametrize(
+        "cursor",
+        ["garbage", "WzFd", "WyJ5ZXN0ZXJkYXkiLDFd", "WyIyMDI2LTAzLTAxVDA5OjMwOjAwIiw3XQ"],
+        ids=["not-base64-json", "id-only", "not-a-date", "naive-date"],
+    )
+    def test_a_cursor_that_is_not_ours_is_400(
+        self, as_user: ClientFactory, rita: User, project: Project, cursor: str
+    ) -> None:
+        response = as_user(rita).get(mine_url(project), params={"cursor": cursor})
+
+        assert (response.status_code, error_code(response)) == (400, "invalid_cursor")
+
+    @pytest.mark.parametrize("limit", [0, 101, "many"])
+    def test_a_limit_outside_1_to_100_is_422(
+        self, as_user: ClientFactory, rita: User, project: Project, limit: object
+    ) -> None:
+        response = as_user(rita).get(mine_url(project), params={"limit": limit})
+
+        assert (response.status_code, error_code(response)) == (422, "validation_failed")

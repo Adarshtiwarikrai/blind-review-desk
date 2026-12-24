@@ -76,3 +76,17 @@ class AssignmentOut(BaseModel):
     item: AssignmentItem
     criteria: list[CriterionOut]
     draft: DraftOut
+
+
+class ReviewedItem(BaseModel):
+    id: int
+    external_id: str
+
+
+class ReviewSummary(BaseModel):
+    """A row of the caller's review history. ``id`` is the assignment: the full review is read
+    with ``GET /assignments/{id}``."""
+
+    id: int
+    item: ReviewedItem
+    submitted_at: datetime
