@@ -18,7 +18,7 @@ import { useToast } from '../../components/Toast';
 import { OwnerOnly } from './OwnerOnly';
 import { useProjectContext } from './ProjectLayout';
 import styles from './ProjectSettingsPage.module.css';
-import { projectDescription, projectName } from './projectSchema';
+import { hasAtMostDecimals, projectDescription, projectName } from './projectSchema';
 
 const wholeNumber = (min: number, max: number) =>
   z
@@ -36,7 +36,8 @@ const schema = z.object({
   adjudication_threshold: z
     .number({ invalid_type_error: 'Enter a number from 0 to 1.' })
     .min(0, 'Enter a number from 0 to 1.')
-    .max(1, 'Enter a number from 0 to 1.'),
+    .max(1, 'Enter a number from 0 to 1.')
+    .refine((value) => hasAtMostDecimals(value, 3), 'Enter at most 3 decimals.'),
   blind_model_labels: z.boolean(),
 });
 

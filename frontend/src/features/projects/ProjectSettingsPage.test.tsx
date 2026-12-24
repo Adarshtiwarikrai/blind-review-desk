@@ -82,6 +82,29 @@ describe('project settings', () => {
     expect(bodies).toEqual([]);
   });
 
+  it('refuses a threshold with more decimals than the API stores, and accepts three (M1-D6)', async () => {
+    signInAs(OWNER);
+    const bodies = recordPatches();
+    const { user } = renderApp(`/projects/${DRAFT_PROJECT_ID}/settings`);
+    const form = await screen.findByRole('form', { name: 'Project settings' });
+    const threshold = within(form).getByRole('spinbutton', { name: /adjudication threshold/i });
+
+    await user.clear(threshold);
+    await user.type(threshold, '0.1234');
+    await user.click(within(form).getByRole('button', { name: 'Save settings' }));
+
+    expect(threshold).toBeInvalid();
+    expect(threshold).toHaveAccessibleDescription(/enter at most 3 decimals\./i);
+    expect(bodies).toEqual([]);
+
+    await user.clear(threshold);
+    await user.type(threshold, '0.125');
+    await user.click(within(form).getByRole('button', { name: 'Save settings' }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ adjudication_threshold: 0.125 });
+  });
+
   it('locks reviews per item after publishing and leaves it out of the request', async () => {
     signInAs(OWNER);
     const bodies = recordPatches();

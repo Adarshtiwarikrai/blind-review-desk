@@ -1,10 +1,16 @@
 import { z } from 'zod';
 
 import type { Criterion, CriterionInput } from '../../api/types';
+import { hasAtMostDecimals } from '../projects/projectSchema';
 
 /** The most scale points a criterion can have: `scale_max - scale_min <= 9`. */
 export const MAX_SCALE_POINTS = 10;
 export const MIN_CATEGORIES = 2;
+/** The most criteria a rubric can have (the API refuses a longer list). */
+export const MAX_CRITERIA = 50;
+/** Scale values are stored as 16-bit integers. */
+const SMALLINT_MIN = -32768;
+const SMALLINT_MAX = 32767;
 
 const KEY_PATTERN = /^[a-z][a-z0-9_]{1,30}$/;
 
@@ -33,7 +39,8 @@ const criterionSchema = z
     weight: z
       .number({ invalid_type_error: 'Enter a weight greater than 0.' })
       .gt(0, 'Enter a weight greater than 0.')
-      .max(999.99, 'Enter a weight of at most 999.99.'),
+      .max(999.99, 'Enter a weight of at most 999.99.')
+      .refine((value) => hasAtMostDecimals(value, 2), 'Enter at most 2 decimals.'),
     rationale_required: z.boolean(),
   })
   .superRefine((criterion, context) => {
@@ -45,6 +52,14 @@ const criterionSchema = z
       if (!Number.isInteger(min)) issue(['scale_min'], 'Enter a whole number.');
       if (!Number.isInteger(max)) issue(['scale_max'], 'Enter a whole number.');
       if (!Number.isInteger(min) || !Number.isInteger(max)) return;
+      const inRange = (value: number) => value >= SMALLINT_MIN && value <= SMALLINT_MAX;
+      if (!inRange(min)) {
+        issue(['scale_min'], `Enter a value from ${SMALLINT_MIN} to ${SMALLINT_MAX}.`);
+      }
+      if (!inRange(max)) {
+        issue(['scale_max'], `Enter a value from ${SMALLINT_MIN} to ${SMALLINT_MAX}.`);
+      }
+      if (!inRange(min) || !inRange(max)) return;
       if (max <= min) {
         issue(['scale_max'], 'The highest value must be greater than the lowest value.');
       } else if (max - min + 1 > MAX_SCALE_POINTS) {
@@ -64,7 +79,11 @@ const criterionSchema = z
   });
 
 export const rubricSchema = z
-  .object({ criteria: z.array(criterionSchema) })
+  .object({
+    criteria: z
+      .array(criterionSchema)
+      .max(MAX_CRITERIA, `A rubric can have at most ${MAX_CRITERIA} criteria.`),
+  })
   .superRefine((rubric, context) => {
     rubric.criteria.forEach((criterion, index) => {
       if (criterion.key === '') return;

@@ -16,10 +16,11 @@ import styles from './RubricEditor.module.css';
 import {
   emptyCriterion,
   formFieldFor,
+  MAX_CRITERIA,
+  type RubricForm,
   rubricSchema,
   toCriterionForm,
   toCriterionInput,
-  type RubricForm,
 } from './rubricSchema';
 
 interface RubricEditorProps {
@@ -242,9 +243,14 @@ export function RubricEditor({ projectId, projectName, criteria }: RubricEditorP
         )}
 
         <div className={styles.actions}>
-          <Button ref={addRef} onClick={addCriterion}>
+          <Button ref={addRef} disabled={fields.length >= MAX_CRITERIA} onClick={addCriterion}>
             Add criterion
           </Button>
+          {fields.length >= MAX_CRITERIA && (
+            <span className={styles.unsaved}>
+              A rubric can have at most {MAX_CRITERIA} criteria.
+            </span>
+          )}
           <div className={styles.save}>
             {formState.isDirty && <span className={styles.unsaved}>Unsaved changes</span>}
             <Button type="submit" variant="primary" loading={replace.isPending}>
