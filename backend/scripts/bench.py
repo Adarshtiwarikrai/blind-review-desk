@@ -4,6 +4,17 @@ Seeds a throw-away project with 50,000 items, prints the plan of the claim's can
 lets 32 HTTP clients claim and submit in a loop against a real server and reports the latency of
 the claim requests. Everything it creates is deleted at the end.
 
+It reports two things separately, because they have different owners:
+
+- what the database did, taken from PostgreSQL's own counters (``pg_stat_database``): the time
+  it spent executing SQL per request, the time it sat in an open transaction waiting for the
+  application, and how many transactions ended in COMMIT and in ROLLBACK;
+- what a client saw: the latency of the claim request, which adds the application (Python, one
+  request at a time per process) and the queue in front of it.
+
+``--reads N`` adds N ``GET queue/summary`` requests to every claim-and-submit cycle, the way the
+web app mixes reads into the loop; the default measures claims and submits alone.
+
     docker compose exec api uv run python scripts/bench.py            # the numbers in the docs
     docker compose exec api uv run python scripts/bench.py --help
 
@@ -49,7 +60,13 @@ API = "/api/v1"
 HEADERS = {CSRF_HEADER: CSRF_HEADER_VALUE, "Content-Type": "application/json"}
 PROJECT_NAME = "Claim benchmark (temporary)"
 EMAIL_DOMAIN = "bench.kappa.test"
-P95_TARGET_MS = 50.0
+# docs/SPEC.md, Milestone 2 acceptance 5. Two statements with their configuration:
+# one client against one process is the cost of a claim itself, and holds on a busy machine;
+# 32 clients with no think time against 8 processes measures mostly how many processes the
+# machine can run at once, and is only meaningful on a machine that is doing nothing else.
+P95_ALONE_MS = 15.0
+P95_CONTENDED_MS = 50.0
+SCAN_TARGET_MS = 1.0
 VERDICT_LABELS = [
     {"value": 0, "label": "Publish"},
     {"value": 1, "label": "Edit"},
@@ -187,6 +204,14 @@ def explain_candidate_scan(engine: Engine, world: World) -> str:
     return "\n".join(str(row[0]) for row in rows)
 
 
+def execution_ms(plan: str) -> float | None:
+    """The "Execution Time" line of an EXPLAIN ANALYZE."""
+    for line in plan.splitlines():
+        if line.startswith("Execution Time:"):
+            return float(line.split()[2])
+    return None
+
+
 class Server:
     """One API server of our own: a single uvicorn process, no reloader."""
 
@@ -238,6 +263,47 @@ class Server:
 class ClientResult:
     claim_ms: list[float]
     errors: list[str]
+    # Every request this client sent, warm-up included: what the database counters cover.
+    requests: int = 0
+    other_ms: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class DatabaseCounters:
+    """PostgreSQL's own account of the current database (``pg_stat_database``)."""
+
+    active_ms: float
+    idle_in_transaction_ms: float
+    commits: int
+    rollbacks: int
+
+    def since(self, earlier: "DatabaseCounters") -> "DatabaseCounters":
+        return DatabaseCounters(
+            active_ms=self.active_ms - earlier.active_ms,
+            idle_in_transaction_ms=self.idle_in_transaction_ms - earlier.idle_in_transaction_ms,
+            commits=self.commits - earlier.commits,
+            rollbacks=self.rollbacks - earlier.rollbacks,
+        )
+
+
+def database_counters(engine: Engine, *, settle: float) -> DatabaseCounters:
+    """Read the counters once every backend has reported.
+
+    A backend adds its numbers when it exits, or at the latest about ten seconds after it went
+    idle. ``settle`` is how long to wait for that: short when the backends that did the work
+    are gone (our own servers, stopped), long when they are still pooled somewhere.
+    """
+    engine.dispose()
+    time.sleep(settle)
+    with engine.connect() as db:
+        row = db.execute(
+            text(
+                "SELECT active_time, idle_in_transaction_time, xact_commit, xact_rollback"
+                " FROM pg_stat_database WHERE datname = current_database()"
+            )
+        ).one()
+    engine.dispose()
+    return DatabaseCounters(float(row[0]), float(row[1]), int(row[2]), int(row[3]))
 
 
 def _review(assignment: dict[str, object]) -> bytes:
@@ -260,22 +326,28 @@ def run_client(
     *,
     warm_up: int,
     measured: int,
+    reads: int,
     start: threading.Barrier,
     result: ClientResult,
 ) -> None:
-    """One reviewer: claim (timed), submit (not timed), again. A keep-alive connection, like a
-    browser's."""
+    """One reviewer: claim (timed), submit, ``reads`` reads of the queue summary, again. A
+    keep-alive connection, like a browser's."""
     url = urlsplit(base_url)
     connection = http.client.HTTPConnection(url.hostname or "", url.port, timeout=60)
     headers = HEADERS | {"Cookie": f"{SESSION_COOKIE}={token}"}
     claim_path = f"{API}/projects/{world.project_id}/assignments/claim"
+    summary_path = f"{API}/projects/{world.project_id}/queue/summary"
 
-    def post(path: str, body: bytes | None = None) -> tuple[int, bytes, float]:
+    def call(method: str, path: str, body: bytes | None = None) -> tuple[int, bytes, float]:
         began = time.perf_counter()
-        connection.request("POST", path, body=body, headers=headers)
+        connection.request(method, path, body=body, headers=headers)
         response = connection.getresponse()
         payload = response.read()
+        result.requests += 1
         return response.status, payload, (time.perf_counter() - began) * 1000
+
+    def post(path: str, body: bytes | None = None) -> tuple[int, bytes, float]:
+        return call("POST", path, body)
 
     def one_review(*, record: bool) -> bool:
         status, payload, elapsed_ms = post(claim_path)
@@ -285,12 +357,21 @@ def run_client(
         if record:
             result.claim_ms.append(elapsed_ms)
         assignment = json.loads(payload)
-        status, payload, _ = post(
+        status, payload, elapsed_ms = post(
             f"{API}/assignments/{assignment['id']}/submit", _review(assignment)
         )
         if status != 200:
             result.errors.append(f"submit answered {status}: {payload[:200]!r}")
             return False
+        if record:
+            result.other_ms += elapsed_ms
+        for _ in range(reads):
+            status, payload, elapsed_ms = call("GET", summary_path)
+            if status != 200:
+                result.errors.append(f"summary answered {status}: {payload[:200]!r}")
+                return False
+            if record:
+                result.other_ms += elapsed_ms
         return True
 
     try:
@@ -370,6 +451,12 @@ def main() -> int:
     parser.add_argument("--clients", type=int, default=32)
     parser.add_argument("--claims", type=int, default=150, help="measured claims per client")
     parser.add_argument("--warm-up", type=int, default=5, help="unmeasured claims per client")
+    parser.add_argument(
+        "--reads",
+        type=int,
+        default=0,
+        help="GET queue/summary requests added to every claim-and-submit cycle",
+    )
     parser.add_argument("--servers", type=int, default=8, help="API server processes we start")
     parser.add_argument("--port", type=int, default=8100, help="port of our first server")
     parser.add_argument(
@@ -391,6 +478,8 @@ def main() -> int:
             for server in servers:
                 server.wait_until_ready()
         base_urls = args.base_url or [server.base_url for server in servers]
+        # Seeding is done and reported; from here the counters move with the requests only.
+        before = database_counters(engine, settle=1.5)
 
         results = [ClientResult([], []) for _ in world.tokens]
         start = threading.Barrier(args.clients)
@@ -401,6 +490,7 @@ def main() -> int:
                 kwargs={
                     "warm_up": args.warm_up,
                     "measured": args.claims,
+                    "reads": args.reads,
                     "start": start,
                     "result": result,
                 },
@@ -414,6 +504,12 @@ def main() -> int:
             thread.join()
         elapsed = time.perf_counter() - began
 
+        # Our own servers are stopped first: their database sessions report as they exit.
+        # Servers that are not ours keep theirs pooled, and report within about ten seconds.
+        for server in servers:
+            server.stop()
+        database = database_counters(engine, settle=12.0 if args.base_url else 1.5).since(before)
+
         # After the run: every reviewer has reviewed items that still have a free slot, which
         # is exactly the "s" of the performance statement.
         analyze(engine)
@@ -423,6 +519,7 @@ def main() -> int:
         if "ix_items_claimable" not in plan or "Seq Scan" in plan:
             print("\nFAIL: the scan does not use ix_items_claimable alone.")
             exit_code = 1
+        scan_ms = execution_ms(plan)
 
         errors = [error for result in results for error in result.errors]
         latencies = sorted(value for result in results for value in result.claim_ms)
@@ -432,6 +529,8 @@ def main() -> int:
         print("\nSetup")
         print(f"  items:    {args.items} in one project, 2 reviews per item")
         print(f"  clients:  {args.clients} concurrent HTTP clients, keep-alive, no think time")
+        cycle = "claim, submit" + (f", {args.reads} x GET queue/summary" if args.reads else "")
+        print(f"  cycle:    {cycle}")
         if args.base_url:
             target = ", ".join(args.base_url)
         else:
@@ -439,6 +538,20 @@ def main() -> int:
         print(f"  server:   {target}")
         print(f"  database: PostgreSQL {version}")
         print(f"  machine:  {hardware()}")
+        if scan_ms is not None:
+            print("\nCandidate scan in the database (the plan above)")
+            if args.clients == 1:
+                # One reviewer did every review of the run, so every leading item of the index
+                # is one they have reviewed: the "s" of the performance statement at its worst.
+                print(
+                    f"  execution: {scan_ms:.3f} ms, after skipping every item this one"
+                    " reviewer has already reviewed (no target: this is the worst case for s)"
+                )
+            else:
+                verdict = "met" if scan_ms <= SCAN_TARGET_MS else "MISSED"
+                print(
+                    f"  execution: {scan_ms:.3f} ms; target <= {SCAN_TARGET_MS:.0f} ms: {verdict}"
+                )
         print("\nClaim latency (POST /assignments/claim, request sent to response read)")
         if latencies:
             print(f"  requests: {len(latencies)} measured in {elapsed:.1f} s wall time")
@@ -446,8 +559,43 @@ def main() -> int:
             print(f"  p95:      {percentile(latencies, 0.95):.1f} ms")
             print(f"  p99:      {percentile(latencies, 0.99):.1f} ms")
             print(f"  mean:     {statistics.fmean(latencies):.1f} ms, max {latencies[-1]:.1f} ms")
-            met = percentile(latencies, 0.95) <= P95_TARGET_MS
-            print(f"  target:   p95 <= {P95_TARGET_MS:.0f} ms: {'met' if met else 'MISSED'}")
+            p95 = percentile(latencies, 0.95)
+            if args.clients == 1:
+                verdict = "met" if p95 <= P95_ALONE_MS else "MISSED"
+                print(f"  target:   p95 <= {P95_ALONE_MS:.0f} ms for one client: {verdict}")
+            else:
+                verdict = "met" if p95 <= P95_CONTENDED_MS else "missed"
+                print(
+                    f"  target:   p95 <= {P95_CONTENDED_MS:.0f} ms on an idle machine with 8"
+                    f" processes and 32 clients: {verdict} in this run (load average above)"
+                )
+        sent = sum(result.requests for result in results)
+        if sent:
+            measured = len(latencies) * (2 + args.reads)
+            mean_all = (
+                (sum(latencies) + sum(result.other_ms for result in results)) / measured
+                if measured
+                else 0.0
+            )
+            executing = database.active_ms / sent
+            waiting = database.idle_in_transaction_ms / sent
+            print(f"\nDatabase (pg_stat_database, all {sent} requests, warm-up included)")
+            print(f"  executing SQL:        {executing:.2f} ms per request (mean)")
+            print(
+                f"  idle in transaction:  {waiting:.2f} ms per request (mean): a transaction"
+                " open, waiting for the application"
+            )
+            print(
+                f"  transactions:         {database.commits / sent:.2f} COMMIT and"
+                f" {database.rollbacks / sent:.2f} ROLLBACK per request"
+            )
+            if mean_all:
+                share = 100 * executing / mean_all
+                print(
+                    f"  share:                {share:.0f}% of the mean request latency of"
+                    f" {mean_all:.1f} ms (every request of the cycle); the rest is the"
+                    " application and waiting for it"
+                )
         for problem in problems:
             print(f"FAIL: {problem}")
         for error in errors[:10]:
