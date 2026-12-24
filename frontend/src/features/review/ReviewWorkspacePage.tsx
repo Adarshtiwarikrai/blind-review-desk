@@ -53,11 +53,17 @@ function ClaimedItem({ project }: { project: Project }) {
   const user = useCurrentUser();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const assignment = claim.data;
+  // Counts the reviews that ended here (submitted or skipped). The workspace is keyed by item
+  // so that a re-claim after an expired lease keeps what was typed; a review that has ended
+  // must not be kept, also when the queue hands the same item out again (a skipped item that
+  // is the only one left).
+  const [round, setRound] = useState(0);
   // Entries for an item whose lease ran out and that could not be claimed again.
   const [leftOver, setLeftOver] = useState<LeftOver | null>(null);
 
   function onSubmitted(submitted: Assignment) {
     showToast({ tone: 'success', message: `Review of ${submitted.item.external_id} submitted.` });
+    setRound((current) => current + 1);
     // Forget the finished assignment and claim the next item; the page shows it is loading.
     void queryClient.resetQueries({ queryKey: assignmentKeys.current(project.id) });
   }
@@ -67,9 +73,15 @@ function ClaimedItem({ project }: { project: Project }) {
       tone: 'success',
       message: `Item ${skipped.item.external_id} went back to the queue.`,
     });
-    // Not straight on to "the next item": the queue offers the best open item first, and that
-    // is very likely the one just given back.
-    navigate(queuePath(project));
+    setRound((current) => current + 1);
+    // An item that had been skipped before only came back because nothing else was left, so
+    // claiming again would hand it straight back: the reviewer home says what is left instead.
+    if (skipped.skipped_before) {
+      navigate(queuePath(project));
+      return;
+    }
+    // On to the next item: the queue keeps a skipped item behind every other one.
+    void queryClient.resetQueries({ queryKey: assignmentKeys.current(project.id) });
   }
 
   function onAlreadySubmitted(submitted: Assignment) {
@@ -77,6 +89,7 @@ function ClaimedItem({ project }: { project: Project }) {
       tone: 'success',
       message: `Your review of ${submitted.item.external_id} was already submitted.`,
     });
+    setRound((current) => current + 1);
     void queryClient.resetQueries({ queryKey: assignmentKeys.current(project.id) });
   }
 
@@ -155,7 +168,7 @@ function ClaimedItem({ project }: { project: Project }) {
       ) : assignment === null ? (
         <EmptyState
           title="Nothing left to review"
-          description="Every item open to you is already reviewed or being reviewed. Items return to the queue when a reviewer skips one or runs out of time."
+          description="Every item open to you is already reviewed or being reviewed. Items return to the queue when another reviewer skips one or runs out of time."
           action={
             <Button onClick={() => void claim.refetch()} loading={claim.isFetching}>
               Check again
@@ -164,7 +177,7 @@ function ClaimedItem({ project }: { project: Project }) {
         />
       ) : (
         <Workspace
-          key={assignment.item.id}
+          key={`${assignment.item.id}.${round}`}
           project={project}
           assignment={assignment}
           onSubmitted={onSubmitted}

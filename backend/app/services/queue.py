@@ -12,6 +12,7 @@ from app.repos import queue as queue_repo
 @dataclass(frozen=True, slots=True)
 class Summary:
     available_to_me: int
+    skipped_by_me: int
     submitted_by_me: int
     active_assignment_id: int | None
 
@@ -23,13 +24,14 @@ def summary(db: Session, *, project: Project, reviewer_id: int, now: datetime) -
     lapsed claim neither blocks its item nor counts as the caller's active assignment. Outside
     an active project nothing can be claimed, so nothing is available.
     """
-    available = (
+    available, skipped = (
         queue_repo.count_available(db, project_id=project.id, reviewer_id=reviewer_id, now=now)
         if project.status == "active"
-        else 0
+        else (0, 0)
     )
     return Summary(
         available_to_me=available,
+        skipped_by_me=skipped,
         submitted_by_me=queue_repo.count_submitted(
             db, project_id=project.id, reviewer_id=reviewer_id
         ),

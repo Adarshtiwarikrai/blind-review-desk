@@ -73,7 +73,7 @@ def _claim_once(db: Session, *, project: Project, reviewer_id: int, now: datetim
     if active is not None:
         return active
 
-    def take(*, wait: bool) -> int | None:
+    def take(*, wait: bool, include_skipped: bool = False) -> int | None:
         return assignments_repo.take_next(
             db,
             project_id=project.id,
@@ -81,12 +81,17 @@ def _claim_once(db: Session, *, project: Project, reviewer_id: int, now: datetim
             now=now,
             lease_expires_at=now + timedelta(minutes=project.lease_minutes),
             wait=wait,
+            include_skipped=include_skipped,
         )
 
     # Skipping locked rows keeps claimers out of each other's way, but it also means "no row"
     # can be wrong: the last claimable item may merely be locked by a claimer that will leave a
-    # slot free. So before answering "nothing to claim" the pick runs once more, waiting.
-    return take(wait=False) or take(wait=True)
+    # slot free. So before giving up on fresh items the pick runs once more, waiting.
+    #
+    # Only then are the items the reviewer skipped earlier considered: "Skip" means "someone
+    # else, or later", and later is when nothing else is left for them. That keeps the queue
+    # from dead-ending on a skipped item, for a single reviewer and for the last open items.
+    return take(wait=False) or take(wait=True) or take(wait=True, include_skipped=True)
 
 
 def claim(

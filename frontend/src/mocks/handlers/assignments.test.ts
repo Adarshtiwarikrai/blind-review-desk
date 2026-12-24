@@ -240,6 +240,7 @@ describe('submit', () => {
     expect(stored.draft).toEqual(complete);
     expect(await summary()).toEqual({
       available_to_me: before.available_to_me - 1,
+      skipped_by_me: 0,
       submitted_by_me: before.submitted_by_me + 1,
       active_assignment_id: null,
     });

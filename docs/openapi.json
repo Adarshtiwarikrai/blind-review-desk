@@ -80,6 +80,10 @@
             "title": "Project Id",
             "type": "integer"
           },
+          "skipped_before": {
+            "title": "Skipped Before",
+            "type": "boolean"
+          },
           "status": {
             "enum": [
               "claimed",
@@ -112,7 +116,8 @@
           "submitted_at",
           "item",
           "criteria",
-          "draft"
+          "draft",
+          "skipped_before"
         ],
         "title": "AssignmentOut",
         "type": "object"
@@ -1534,6 +1539,10 @@
             "title": "Available To Me",
             "type": "integer"
           },
+          "skipped_by_me": {
+            "title": "Skipped By Me",
+            "type": "integer"
+          },
           "submitted_by_me": {
             "title": "Submitted By Me",
             "type": "integer"
@@ -1541,6 +1550,7 @@
         },
         "required": [
           "available_to_me",
+          "skipped_by_me",
           "submitted_by_me",
           "active_assignment_id"
         ],

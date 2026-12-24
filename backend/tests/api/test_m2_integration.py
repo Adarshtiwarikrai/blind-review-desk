@@ -46,6 +46,7 @@ ASSIGNMENT_KEYS = {
     "item",
     "criteria",
     "draft",
+    "skipped_before",
 }
 ITEM_KEYS = {"id", "external_id", "prompt", "response", "model_label", "metadata"}
 
@@ -125,12 +126,14 @@ class TestWhatTheWorkspaceReads:
 
         assert client.get(url).json() == {
             "available_to_me": 4,
+            "skipped_by_me": 0,
             "submitted_by_me": 0,
             "active_assignment_id": None,
         }
         held = claimed(client, project)
         assert client.get(url).json() == {
             "available_to_me": 3,
+            "skipped_by_me": 0,
             "submitted_by_me": 0,
             "active_assignment_id": held["id"],
         }
@@ -560,11 +563,6 @@ class TestDefects:
         assert again["id"] != held["id"]
         assert again["draft"] == draft
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="M2-D2: a released (skipped) item is the next one the same reviewer is handed, "
-        "so Skip cannot get a reviewer past an item (spec decision, both builders raised it).",
-    )
     def test_a_skipped_item_is_not_the_next_one_handed_to_the_same_reviewer(
         self, as_user: ClientFactory, rita: User, project: Project
     ) -> None:

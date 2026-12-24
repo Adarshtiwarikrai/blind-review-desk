@@ -386,6 +386,7 @@ class TestSimulatedReviews:
         summary = api.get(f"/api/v1/projects/{seeded.id}/queue/summary").json()
         assert summary == {
             "available_to_me": 100,
+            "skipped_by_me": 0,
             "submitted_by_me": 250,
             "active_assignment_id": None,
         }

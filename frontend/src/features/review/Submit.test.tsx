@@ -14,6 +14,7 @@ import {
   openWorkspace,
   QUEUE,
   settle,
+  WORK,
 } from './testing/workspace';
 
 const requests = recordRequests();
@@ -28,6 +29,7 @@ const comment = () => screen.getByRole('textbox', { name: 'Overall comment' });
 const submitButton = () => screen.getByRole('button', { name: 'Submit and next' });
 const notifications = () => screen.getByRole('region', { name: 'Notifications' });
 const itemHeading = (id: string) => screen.getByRole('heading', { level: 2, name: `Item ${id}` });
+const anyItemHeading = () => screen.getByRole('heading', { level: 2, name: /^Item / });
 
 const unprocessable = (details: { field: string; issue: string }[]) =>
   http.post(
@@ -294,22 +296,50 @@ describe('a submit the API refuses', () => {
 describe('skipping an item', () => {
   const releases = () => requests.to('POST', /^\/assignments\/\d+\/release$/);
 
-  it('gives an untouched item back with s and returns to the queue page', async () => {
+  it('gives an untouched item back with s and moves on to the next item', async () => {
     const { user, router } = await openWorkspace();
 
     await user.keyboard('s');
     await idle(requests);
 
     expect(releases()).toHaveLength(1);
-    await settle(() => expect(router.state.location.pathname).toBe(QUEUE));
     expect(notifications()).toHaveTextContent('Item sum-0007 went back to the queue.');
     expect(db.assignments.find((assignment) => assignment.item_id === 7)?.status).toBe('released');
-    await settle(() => screen.getByRole('link', { name: 'Start reviewing' }));
+    // Skip means "someone else, or later": the queue hands out another item, not this one again.
+    await settle(() => expect(anyItemHeading()).not.toHaveTextContent('sum-0007'));
+    expect(router.state.location.pathname).toBe(WORK);
+    expect(screen.queryByText(/you skipped this item earlier/i)).not.toBeInTheDocument();
+  });
+
+  it('says so when the only item left is one skipped earlier, and does not loop on it', async () => {
+    const { user, router } = await openWorkspace();
+    // Everything else is taken: the item about to be skipped is all that is left for Rita.
+    for (const item of db.items) {
+      if (item.id !== 7) item.slots_taken = item.reviews_needed;
+    }
+    await user.keyboard('s');
+    await idle(requests);
+
+    // The queue cannot dead-end on a skipped item: it comes back, and says why.
+    await settle(() => itemHeading('sum-0007'));
+    expect(screen.getByText(/you skipped this item earlier/i)).toBeVisible();
+    expect(releases()).toHaveLength(1);
+
+    // Skipping it again does not hand it straight back a third time.
+    await user.keyboard('s');
+    await idle(requests);
+    expect(releases()).toHaveLength(2);
+    await settle(() => expect(router.state.location.pathname).toBe(QUEUE));
+    await settle(() => screen.getByRole('link', { name: 'Review skipped item' }));
+    expect(
+      screen.getByText(/the only item left for you is one you skipped earlier/i),
+    ).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Start reviewing' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 2, name: 'Review' })).toHaveFocus();
   });
 
   it('asks first when something was entered, and discards it only on confirmation', async () => {
-    const { user, router } = await openWorkspace();
+    const { user } = await openWorkspace();
     await user.keyboard('4');
     await advance(800);
     await idle(requests);
@@ -329,7 +359,7 @@ describe('skipping an item', () => {
     await idle(requests);
 
     expect(releases()).toHaveLength(1);
-    await settle(() => expect(router.state.location.pathname).toBe(QUEUE));
+    await settle(() => expect(anyItemHeading()).not.toHaveTextContent('sum-0007'));
     expect(window.localStorage).toHaveLength(0);
   });
 

@@ -78,9 +78,11 @@ function Queue({ project }: { project: Project }) {
     );
   }
 
-  const { available_to_me, submitted_by_me, active_assignment_id } = summary.data;
+  const { available_to_me, skipped_by_me, submitted_by_me, active_assignment_id } = summary.data;
   const inProgress = active_assignment_id !== null;
   const open = project.status === 'active';
+  // Everything a claim could still hand out is something this reviewer skipped before.
+  const onlySkippedLeft = available_to_me > 0 && skipped_by_me === available_to_me;
 
   return (
     <div className={styles.queue}>
@@ -103,7 +105,7 @@ function Queue({ project }: { project: Project }) {
           </Link>
         </div>
       )}
-      {open && !inProgress && available_to_me > 0 && (
+      {open && !inProgress && available_to_me > 0 && !onlySkippedLeft && (
         <div className={styles.start}>
           <p>
             Each item is yours for {project.lease_minutes} minutes once you start, and the time is
@@ -114,10 +116,24 @@ function Queue({ project }: { project: Project }) {
           </Link>
         </div>
       )}
+      {open && !inProgress && onlySkippedLeft && (
+        <div className={styles.start}>
+          <p>
+            {skipped_by_me === 1
+              ? 'The only item left for you is one you skipped earlier.'
+              : `The only items left for you are ${skipped_by_me} you skipped earlier.`}{' '}
+            Review {skipped_by_me === 1 ? 'it' : 'them'} now, or leave{' '}
+            {skipped_by_me === 1 ? 'it' : 'them'} for another reviewer.
+          </p>
+          <Link className={buttonClassName('primary')} to="work">
+            Review skipped {skipped_by_me === 1 ? 'item' : 'items'}
+          </Link>
+        </div>
+      )}
       {open && !inProgress && available_to_me === 0 && (
         <EmptyState
           title="Nothing to review right now"
-          description="Every item open to you is already reviewed or being reviewed. Items return to the queue when a reviewer skips one or runs out of time."
+          description="Every item open to you is already reviewed or being reviewed. Items return to the queue when another reviewer skips one or runs out of time."
           action={
             <Button onClick={() => void summary.refetch()} loading={summary.isFetching}>
               Check again

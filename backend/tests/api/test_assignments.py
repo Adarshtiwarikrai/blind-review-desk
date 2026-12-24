@@ -43,6 +43,7 @@ ASSIGNMENT_KEYS = {
     "item",
     "criteria",
     "draft",
+    "skipped_before",
 }
 
 

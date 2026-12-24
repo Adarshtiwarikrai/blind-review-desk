@@ -38,6 +38,7 @@ def _to_out(view: AssignmentView) -> AssignmentOut:
                 for criterion in view.criteria
             ],
             "draft": {"scores": assignment.draft, "comment": assignment.comment},
+            "skipped_before": assignment.skipped_before,
         }
     )
 
