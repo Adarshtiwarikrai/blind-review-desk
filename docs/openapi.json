@@ -1488,6 +1488,37 @@
         "title": "ProjectUpdate",
         "type": "object"
       },
+      "QueueSummary": {
+        "description": "What is waiting for one reviewer in one project.",
+        "properties": {
+          "active_assignment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Assignment Id"
+          },
+          "available_to_me": {
+            "title": "Available To Me",
+            "type": "integer"
+          },
+          "submitted_by_me": {
+            "title": "Submitted By Me",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "available_to_me",
+          "submitted_by_me",
+          "active_assignment_id"
+        ],
+        "title": "QueueSummary",
+        "type": "object"
+      },
       "ReviewOut": {
         "properties": {
           "assignment_id": {
@@ -4122,6 +4153,80 @@
         "summary": "Publish a draft project, freezing its rubric",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{pid}/queue/summary": {
+      "get": {
+        "operationId": "queue_summary_api_v1_projects__pid__queue_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Pid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "What is waiting for the caller: claimable items, their reviews, their open claim",
+        "tags": [
+          "queue"
         ]
       }
     },

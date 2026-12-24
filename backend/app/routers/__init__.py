@@ -12,6 +12,7 @@ from app.routers import (
     items,
     members,
     projects,
+    queue,
     users,
 )
 
@@ -25,6 +26,7 @@ api_router.include_router(members.router)
 api_router.include_router(criteria.router)
 api_router.include_router(imports.router)
 api_router.include_router(items.router)
+api_router.include_router(queue.router)
 api_router.include_router(assignments.project_router)
 api_router.include_router(assignments.router)
 
