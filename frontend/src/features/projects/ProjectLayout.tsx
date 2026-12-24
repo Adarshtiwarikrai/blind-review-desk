@@ -11,6 +11,7 @@ import { NotFoundPage } from '../../components/NotFoundPage';
 import { PageHeading } from '../../components/PageHeading';
 import { usePageTitle } from '../../components/usePageTitle';
 import { useCurrentUser } from '../auth/CurrentUser';
+import { canReview } from '../review/access';
 import { canBrowseItems, canManage } from './access';
 import { ROLE_LABEL, STATUS_LABEL, STATUS_TONE } from './labels';
 import styles from './ProjectLayout.module.css';
@@ -21,9 +22,10 @@ interface ProjectSection {
   label: string;
 }
 
-function sectionsFor(manages: boolean, browsesItems: boolean): ProjectSection[] {
+function sectionsFor(manages: boolean, browsesItems: boolean, reviews: boolean): ProjectSection[] {
   return [
     { path: '', label: 'Overview' },
+    ...(reviews ? [{ path: 'review', label: 'Review' }] : []),
     { path: 'rubric', label: 'Rubric' },
     ...(browsesItems ? [{ path: 'items', label: 'Items' }] : []),
     { path: 'members', label: 'Members' },
@@ -94,13 +96,15 @@ function ProjectFrame({ projectId }: { projectId: number }) {
       </header>
       <nav aria-label="Project">
         <ul className={styles.tabs}>
-          {sectionsFor(canManage(data, user), canBrowseItems(data, user)).map((section) => (
-            <li key={section.path}>
-              <NavLink className={styles.tab} to={section.path} end={section.path === ''}>
-                {section.label}
-              </NavLink>
-            </li>
-          ))}
+          {sectionsFor(canManage(data, user), canBrowseItems(data, user), canReview(data)).map(
+            (section) => (
+              <li key={section.path}>
+                <NavLink className={styles.tab} to={section.path} end={section.path === ''}>
+                  {section.label}
+                </NavLink>
+              </li>
+            ),
+          )}
         </ul>
       </nav>
       <Outlet context={data} />

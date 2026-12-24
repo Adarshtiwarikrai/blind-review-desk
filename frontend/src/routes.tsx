@@ -12,6 +12,7 @@ import { ProjectLayout } from './features/projects/ProjectLayout';
 import { ProjectOverviewPage } from './features/projects/ProjectOverviewPage';
 import { ProjectSettingsPage } from './features/projects/ProjectSettingsPage';
 import { ProjectsPage } from './features/projects/ProjectsPage';
+import { ReviewHomePage } from './features/review/ReviewHomePage';
 import { RubricPage } from './features/rubric/RubricPage';
 
 const navigation = [{ to: '/projects', label: 'Projects' }];
@@ -31,6 +32,7 @@ export const routes: RouteObject[] = [
             element: <ProjectLayout />,
             children: [
               { index: true, element: <ProjectOverviewPage /> },
+              { path: 'review', element: <ReviewHomePage /> },
               { path: 'rubric', element: <RubricPage /> },
               { path: 'items', element: <ItemsPage /> },
               { path: 'imports', element: <ImportsPage /> },
