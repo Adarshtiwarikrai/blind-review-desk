@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.models import ProjectMember, User
+from app.repos import assignments as assignments_repo
 from app.repos import audit as audit_repo
 from app.repos import members as members_repo
 from app.repos import projects as projects_repo
@@ -59,6 +60,17 @@ def _locked_member(db: Session, project_id: int, user_id: int) -> Member:
     return found
 
 
+def _end_claim(db: Session, project_id: int, user_id: int) -> None:
+    """Someone who is no longer a reviewer of the project cannot finish the item they hold.
+
+    Their claim is ended at once, as if its lease had run out, so the slot does not stay taken
+    for up to a whole lease. In a transaction of its own, after the membership change has been
+    committed and the project row lock released (the queue locks assignments before projects).
+    """
+    assignments_repo.end_claims(db, project_id=project_id, reviewer_id=user_id)
+    db.commit()
+
+
 def change_role(db: Session, *, project_id: int, user_id: int, role: str, actor_id: int) -> Member:
     member, user = _locked_member(db, project_id, user_id)
     previous = member.role
@@ -80,12 +92,15 @@ def change_role(db: Session, *, project_id: int, user_id: int, role: str, actor_
         data={"from": previous, "to": role},
     )
     db.commit()
+    if previous == "reviewer":
+        _end_claim(db, project_id, user_id)
     return member, user
 
 
 def remove_member(db: Session, *, project_id: int, user_id: int, actor_id: int) -> None:
     member, _ = _locked_member(db, project_id, user_id)
-    if member.role == "owner" and members_repo.count_owners(db, project_id) == 1:
+    role = member.role
+    if role == "owner" and members_repo.count_owners(db, project_id) == 1:
         db.rollback()
         raise _last_owner()
 
@@ -97,6 +112,8 @@ def remove_member(db: Session, *, project_id: int, user_id: int, actor_id: int) 
         action="member.removed",
         entity="member",
         entity_id=user_id,
-        data={"role": member.role},
+        data={"role": role},
     )
     db.commit()
+    if role == "reviewer":
+        _end_claim(db, project_id, user_id)

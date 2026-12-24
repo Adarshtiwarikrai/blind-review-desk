@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.errors import ApiError
 from app.models import Project
 from app.pagination import PageParams, Slice, cut_page, decode_id_cursor, encode_cursor
+from app.repos import assignments as assignments_repo
 from app.repos import audit as audit_repo
 from app.repos import criteria as criteria_repo
 from app.repos import members as members_repo
@@ -22,6 +23,13 @@ class ProjectView:
     project: Project
     my_role: str | None
     item_counts: dict[str, int]
+
+
+def archived() -> ApiError:
+    """An archived project is read-only: its settings, rubric, items and reviews are final."""
+    return ApiError.conflict(
+        "project_archived", "This project is archived and can no longer be changed."
+    )
 
 
 def _name_taken() -> ApiError:
@@ -80,6 +88,9 @@ def update_project(
     db: Session, *, project_id: int, data: ProjectUpdate, my_role: str | None
 ) -> ProjectView:
     project = projects_repo.lock(db, project_id)
+    if project.status == "archived":
+        db.rollback()
+        raise archived()
     changes = data.model_dump(exclude_unset=True, exclude_none=True)
 
     # Items copy reviews_per_item when they are imported and reviewing starts at publish, so the
@@ -130,7 +141,14 @@ def publish_project(
 def archive_project(
     db: Session, *, project_id: int, actor_id: int, my_role: str | None
 ) -> ProjectView:
-    """active -> archived. Nothing is deleted; claiming simply stops."""
+    """active -> archived. Nothing is deleted; the project is read-only from here on.
+
+    Two transactions. The first flips the status under the project row lock; no claim can be
+    created after it (see ``assignments.claim``). The second ends the claims that were open at
+    that moment, as if their leases had run out: drafts stay readable, slots are given back,
+    and nothing is submitted into an archived project. It cannot run inside the first, which
+    holds the project lock: the queue locks assignments and items before the project.
+    """
     project = projects_repo.lock(db, project_id)
     if project.status != "active":
         db.rollback()
@@ -145,5 +163,8 @@ def archive_project(
         entity="project",
         entity_id=project_id,
     )
+    db.commit()
+
+    assignments_repo.end_claims(db, project_id=project_id)
     db.commit()
     return view(db, project, my_role)

@@ -56,7 +56,7 @@ def replace_criteria(body: CriteriaReplace, access: Owner, db: DbSession) -> Ite
     "/{cid}",
     response_model=CriterionOut,
     summary="Edit a criterion's title or description (allowed after publishing)",
-    responses=error_responses(400, 401, 403, 404, 422),
+    responses=error_responses(400, 401, 403, 404, 409, 422),
 )
 def update_criterion(
     cid: PathId, body: CriterionUpdate, access: Owner, db: DbSession

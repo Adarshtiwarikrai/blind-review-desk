@@ -18,11 +18,10 @@ from app.models import Assignment, FinalScore, Item, Project, ProjectMember, Sco
 # reclaim at the same time queue on the first shared row instead of deadlocking on two of them.
 # The one that waited re-checks the row under READ COMMITTED, finds it no longer 'claimed' and
 # drops it: a slot is never freed twice.
-_RECLAIM = text(
-    """
+_CLOSE_CLAIMS = """
     WITH lapsed AS (
         SELECT id FROM assignments
-        WHERE project_id = :project_id AND status = 'claimed' AND lease_expires_at < :now
+        WHERE project_id = :project_id AND status = 'claimed' AND {which}
         ORDER BY id
         FOR UPDATE
     ), closed AS (
@@ -31,8 +30,12 @@ _RECLAIM = text(
         RETURNING a.item_id
     )
     SELECT item_id, count(*) AS freed FROM closed GROUP BY item_id ORDER BY item_id
-    """
-)
+"""
+_RECLAIM = text(_CLOSE_CLAIMS.format(which="lease_expires_at < :now"))
+# The same, for claims that end although their lease still runs: the project was archived, or
+# the reviewer is no longer one (see ``end_claims``).
+_END_ALL = text(_CLOSE_CLAIMS.format(which="true"))
+_END_OF_REVIEWER = text(_CLOSE_CLAIMS.format(which="reviewer_id = :reviewer_id"))
 _FREE_SLOTS = text("UPDATE items SET slots_taken = slots_taken - :freed WHERE id = :item_id")
 
 _ACTIVE = text(
@@ -129,6 +132,24 @@ def reclaim_expired(db: Session, *, project_id: int, now: datetime) -> None:
     slots takes these row locks in the same order.
     """
     freed = db.execute(_RECLAIM, {"project_id": project_id, "now": now}).all()
+    for item_id, count in freed:
+        db.execute(_FREE_SLOTS, {"item_id": item_id, "freed": count})
+
+
+def end_claims(db: Session, *, project_id: int, reviewer_id: int | None = None) -> None:
+    """End every open claim in the project, or only the one of ``reviewer_id``.
+
+    They become ``expired`` and their slots return to the pool, exactly as when a lease runs
+    out: the draft stays on the assignment and readable. The caller must not hold the project
+    row lock (lock order: assignment, item, project), so this runs in a transaction of its own
+    after the change that made the claims pointless has been committed.
+    """
+    if reviewer_id is None:
+        freed = db.execute(_END_ALL, {"project_id": project_id}).all()
+    else:
+        freed = db.execute(
+            _END_OF_REVIEWER, {"project_id": project_id, "reviewer_id": reviewer_id}
+        ).all()
     for item_id, count in freed:
         db.execute(_FREE_SLOTS, {"item_id": item_id, "freed": count})
 

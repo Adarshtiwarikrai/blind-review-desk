@@ -140,6 +140,32 @@ describe('project settings', () => {
     expect(screen.queryByRole('button', { name: 'Archive project' })).not.toBeInTheDocument();
   });
 
+  it('shows the settings of an archived project read-only, with nothing to save', async () => {
+    signInAs(OWNER);
+    project(ACTIVE_PROJECT_ID).status = 'archived';
+    const bodies = recordPatches();
+    const { user, container } = renderApp(`/projects/${ACTIVE_PROJECT_ID}/settings`);
+
+    const form = await screen.findByRole('form', { name: 'Project settings' });
+    expect(screen.getByText(/this project is archived and read-only/i)).toBeVisible();
+    const name = within(form).getByRole('textbox', { name: /name/i });
+    expect(name).toHaveValue('Summarisation quality');
+    for (const control of [
+      name,
+      within(form).getByRole('textbox', { name: /description/i }),
+      ...within(form).getAllByRole('spinbutton'),
+      within(form).getByRole('checkbox'),
+    ]) {
+      expect(control).toBeDisabled();
+    }
+    expect(screen.queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Archive project' })).not.toBeInTheDocument();
+    // Enter in a form without a submit button must not send anything either.
+    await user.type(name, '{Enter}');
+    expect(bodies).toHaveLength(0);
+    await expectNoAxeViolations(container);
+  });
+
   it('hides the section from reviewers and explains a direct visit', async () => {
     signInAs('rita@kappa.test');
     renderApp(`/projects/${ACTIVE_PROJECT_ID}/settings`);

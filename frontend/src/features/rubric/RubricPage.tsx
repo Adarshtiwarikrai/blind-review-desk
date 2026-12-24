@@ -21,6 +21,7 @@ export function RubricPage() {
   const criteria = useCriteria(project.id);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const isDraft = project.status === 'draft';
+  const isArchived = project.status === 'archived';
   const manages = canManage(project, user);
   const editable = isDraft && manages;
   // Once published only the wording of a criterion can still be corrected, by an owner.
@@ -60,13 +61,15 @@ export function RubricPage() {
           <Alert tone="info">
             {isDraft
               ? 'Only owners of this project can edit the rubric.'
-              : manages
-                ? 'The rubric was frozen when the project was published. Scales, keys and weights can no longer be changed; the wording of a criterion still can.'
-                : 'The rubric was frozen when the project was published. It can no longer be changed.'}
+              : isArchived
+                ? 'This project is archived. Its rubric can no longer be changed.'
+                : manages
+                  ? 'The rubric was frozen when the project was published. Scales, keys and weights can no longer be changed; the wording of a criterion still can.'
+                  : 'The rubric was frozen when the project was published. It can no longer be changed.'}
           </Alert>
           <RubricView
             criteria={criteria.data}
-            onEditWording={!isDraft && manages ? setRewording : undefined}
+            onEditWording={!isDraft && !isArchived && manages ? setRewording : undefined}
           />
           <CriterionWordingDialog
             projectId={project.id}

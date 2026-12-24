@@ -529,3 +529,139 @@ def test_claim_heartbeat_and_submit_are_each_one_transaction_that_commits(live: 
     finally:
         event.remove(live.engine, "commit", committed)
         event.remove(live.engine, "rollback", rolled_back)
+
+
+def _owner_token(live: Live, db: Session, project: Project) -> str:
+    owner, token = live.user(db)
+    db.add(ProjectMember(project_id=project.id, user_id=owner.id, role="owner"))
+    db.commit()
+    return token
+
+
+def _assert_books_balance(db: Session, project: Project) -> None:
+    """Every item's counters say exactly what its assignments say."""
+    for item in db.execute(select(Item).where(Item.project_id == project.id)).scalars():
+        statuses = Counter(
+            db.execute(select(Assignment.status).where(Assignment.item_id == item.id)).scalars()
+        )
+        assert item.slots_taken == statuses["claimed"] + statuses["submitted"], item.external_id
+        assert item.submitted_count == statuses["submitted"], item.external_id
+        assert item.slots_taken <= item.reviews_needed
+
+
+@pytest.mark.parametrize("delay", [0.02, 0.08, 0.15, 0.25, 0.4, 0.6])
+def test_archiving_while_reviewers_work_leaves_no_open_claim_behind(
+    live: Live, delay: float
+) -> None:
+    """Archived means read-only: whatever the interleaving, once the archive request and every
+    reviewer request have been answered, no claim is open in the project, nothing was written
+    after a refusal, and the counters match the assignments."""
+    reviewers = 12
+    with live.sessions() as db:
+        users = [live.user(db) for _ in range(reviewers)]
+        project = live.project(
+            db, reviewers=[user for user, _ in users], items=30, reviews_per_item=2
+        )
+        owner_token = _owner_token(live, db, project)
+
+    def work(token: str) -> list[tuple[str, int, str]]:
+        """Claim, save, submit, again and again; (step, status, error code) of every answer."""
+        seen: list[tuple[str, int, str]] = []
+        client = live.client(token)
+
+        def note(step: str, response: Any) -> bool:
+            code = "" if response.status_code < 400 else response.json()["error"]["code"]
+            seen.append((step, response.status_code, code))
+            return bool(response.status_code == 200)
+
+        for _ in range(8):
+            claimed = client.post(claim_url(project))
+            if not note("claim", claimed):
+                break
+            mine = claimed.json()
+            saved = client.put(assignment_url(mine["id"], "draft"), json={"comment": "x"})
+            if not note("draft", saved):
+                break
+            done = client.post(
+                assignment_url(mine["id"], "submit"),
+                json={"scores": scores_for(mine, verdict=1)},
+            )
+            if not note("submit", done):
+                break
+        return seen
+
+    def archive() -> list[tuple[str, int, str]]:
+        # Any moment is a valid one to archive at: early, while the first claims are being
+        # made, and later, when reviews are being saved and submitted.
+        time.sleep(delay)
+        response = live.client(owner_token).post(f"{API}/projects/{project.id}/archive")
+        return [("archive", response.status_code, "")]
+
+    results = run_together([partial(work, token) for _, token in users] + [archive])
+
+    assert results[-1] == [("archive", 200, "")]
+    answers = Counter(answer for seen in results[:-1] for answer in seen)
+    allowed = {
+        ("claim", 200, ""),
+        ("claim", 204, ""),
+        ("claim", 409, "project_not_active"),
+        ("draft", 200, ""),
+        ("draft", 409, "project_archived"),
+        ("submit", 200, ""),
+        ("submit", 409, "project_archived"),
+    }
+    assert set(answers) <= allowed, answers
+    with live.sessions() as db:
+        open_claims = db.execute(
+            select(func.count())
+            .select_from(Assignment)
+            .where(Assignment.project_id == project.id, Assignment.status == "claimed")
+        ).scalar_one()
+        assert open_claims == 0
+        _assert_books_balance(db, project)
+        # Every review the API accepted is stored, and none it refused.
+        submitted = db.execute(
+            select(func.count())
+            .select_from(Assignment)
+            .where(Assignment.project_id == project.id, Assignment.status == "submitted")
+        ).scalar_one()
+        assert submitted == answers[("submit", 200, "")]
+
+
+@pytest.mark.parametrize("round_", range(6))
+def test_removing_a_reviewer_while_they_submit_ends_one_way_or_the_other(
+    live: Live, round_: int
+) -> None:
+    """The submit and the removal race. Either the review is in (and stays), or the claim was
+    ended; never a claimed assignment of someone who is no longer in the project, and never a
+    deadlock between the two (they take the project and assignment locks in opposite orders
+    unless the removal ends the claim in a transaction of its own)."""
+    with live.sessions() as db:
+        (reviewer, token), (other, _) = live.user(db), live.user(db)
+        project = live.project(db, reviewers=[reviewer, other], items=1, reviews_per_item=2)
+        owner_token = _owner_token(live, db, project)
+    client = live.client(token)
+    mine = client.post(claim_url(project)).json()
+
+    def submit() -> int:
+        return client.post(
+            assignment_url(mine["id"], "submit"), json={"scores": scores_for(mine, verdict=1)}
+        ).status_code
+
+    def remove() -> int:
+        return (
+            live.client(owner_token)
+            .delete(f"{API}/projects/{project.id}/members/{reviewer.id}")
+            .status_code
+        )
+
+    submitted, removed = run_together([submit, remove])
+
+    assert removed == 204
+    assert submitted in (200, 404)
+    with live.sessions() as db:
+        status = db.execute(
+            select(Assignment.status).where(Assignment.id == mine["id"])
+        ).scalar_one()
+        assert status == ("submitted" if submitted == 200 else "expired")
+        _assert_books_balance(db, project)
