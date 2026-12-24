@@ -88,7 +88,8 @@ function leaseEnd(project: MockProject): string {
   return new Date(Date.now() + seconds * 1000).toISOString();
 }
 
-function toAssignment(assignment: MockAssignment): Assignment {
+/** A stored assignment as the API answers it. Exported for tests that stage their own answers. */
+export function toAssignment(assignment: MockAssignment): Assignment {
   const item = itemOf(assignment);
   const project = projectOf(assignment);
   return {

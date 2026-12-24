@@ -89,11 +89,11 @@ describe('the mock API and docs/openapi.json', () => {
   const mocked = mockedHandlers.map(({ operation }) => operation);
 
   it('mocks only endpoints the backend serves, bar those still to be documented', () => {
-    // The Milestone 2 review endpoints are in docs/SPEC.md section 3.4, and Track A adds them to
-    // the document on its own branch. Until the two branches meet, nothing validates the answers
-    // of these handlers. Once the document names one of them this test fails: take it off the
-    // list, and from then on the guard checks every mocked answer of that endpoint.
-    const notDocumentedYet = [
+    // The Milestone 2 review endpoints are in docs/SPEC.md section 3.4 and reach the document
+    // when the backend branch is merged. Until then nothing validates the answers of these
+    // handlers; from the moment the document names one of them the guard checks every mocked
+    // answer of it. A handler outside the document and outside this list fails here.
+    const mayBeUndocumented = [
       'GET /api/v1/projects/:pid/queue/summary',
       'POST /api/v1/projects/:pid/assignments/claim',
       'GET /api/v1/projects/:pid/assignments/mine',
@@ -107,8 +107,8 @@ describe('the mock API and docs/openapi.json', () => {
       mockedHandlers
         .filter(({ operation }) => !documentedOperations().includes(operation))
         .map(({ route }) => route)
-        .sort(),
-    ).toEqual(notDocumentedYet.sort());
+        .filter((route) => !mayBeUndocumented.includes(route)),
+    ).toEqual([]);
   });
 
   it('mocks every endpoint the backend serves, bar the ones no screen uses yet', () => {
