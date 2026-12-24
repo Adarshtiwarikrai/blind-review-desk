@@ -106,7 +106,7 @@ The *current criterion* is the one with the coloured bar; it follows focus.
 | Left / Right | change the value, when a value has focus (the browser's own radio keys) |
 | `r` | write the rationale of the current criterion |
 | `Ctrl+Enter` or `Cmd+Enter` | submit and go to the next item. Works in text fields too |
-| `s` | skip: give the item back to the queue (asks first when something was entered) |
+| `s` | skip: give the item back to the queue and go on to the next one (asks first when something was entered) |
 | `Esc` | leave a text field: focus returns to the criterion's scale and the keys work again |
 | `?` | show the list |
 
@@ -120,9 +120,9 @@ When the keys are off:
 
 Where focus goes: after choosing a value, on that value; after a blocked or refused submit, on
 the first field with a message; after a submit, on the heading of the next item (a status
-region says which item arrived); after skipping, on the heading of the reviewer home; after a
-dialog closes, on the control that opened it or that had focus before; after claiming an
-expired item again, where it was.
+region says which item arrived); after skipping, the same, or on the heading of the reviewer
+home when the only item left is one skipped before; after a dialog closes, on the control that
+opened it or that had focus before; after claiming an expired item again, where it was.
 
 ### Rubric editor
 
@@ -155,65 +155,80 @@ sends one, so in a blind project it is nowhere in the DOM.
 
 - **Claiming** is a query (`useCurrentAssignment`): opening the workspace claims the next item
   or resumes the one in progress, exactly once however often the page renders. The workspace
-  component is keyed by *item*, not assignment, so a re-claim of the same item keeps every
-  entry and the focus.
+  component is keyed by *item* and by a counter of finished reviews, so a re-claim of the same
+  item after an expired lease keeps every entry and the focus, while a review that ended
+  (submitted or skipped) never leaves state behind for the next one.
 - **Draft autosave** (`draftSaver.ts`, no React inside, so tests drive it with a fake clock):
   800 ms after the last edit, one request at a time, always the latest state. Status: "Saving…",
   "Saved", "Offline, will retry" (network failure or 5xx; retried after 2, 5, 10, then every
-  30 s, and at once on the browser's `online` event), "Not saved" (the API refused it). Only
-  going offline and coming back are announced; the rest is visible text.
+  30 s, and at once on the browser's `online` event), "Not saved" (the API refused it, or saving
+  is off). Only going offline and coming back are announced; the rest is visible text.
 - **Nothing typed is lost.** Leaving the workspace sends an unsaved draft at once. Closing the
-  tab while something is unsaved asks first (`beforeunload`). Until the API has an edit, the
-  draft is also kept in `localStorage` under `kd.review-draft.<user id>.<item id>` and restored
-  when that item is opened again; the copy is removed once the API has the draft, and after a
-  submit or a skip. A failed submit keeps the form as it was.
-- **Lease.** The countdown is a `role="timer"` in its own component. At 2 minutes a warning
+  tab while something is unsaved asks first (`beforeunload`). A copy of the draft is kept in
+  `localStorage` under `kd.review-draft.<user id>.<item id>` from the first entry **until the
+  review is submitted or skipped**, as `{draft, saved}`: `saved` says whether the API had
+  confirmed exactly that draft. On opening an item (`Workspace.tsx`):
+  - a copy the API never confirmed is restored, with a notice and a "Use the saved draft
+    instead" button when the API holds a draft too;
+  - a confirmed copy is restored only when the API holds no draft at all;
+  - otherwise the API's draft wins: it may have been changed from another browser since.
+
+  The API keeps its side of this too: a claim after an expired lease starts from the draft that
+  was saved (`draft_recovered`), and the workspace says "You ran out of time on this item
+  earlier. The draft you had saved then was restored."
+- **Lease.** The countdown is a `role="timer"` in its own component. How long the lease runs
+  comes from the API in seconds (`lease_seconds_remaining`); `api/leaseClock.ts` notes when
+  each answer arrived and the countdown ends at "arrival + seconds". The browser's clock only
+  measures elapsed time, so a clock that is hours off changes nothing. At 2 minutes a warning
   with "Extend now" appears and is announced once, through a separate live region whose text
   does not change with the clock. A heartbeat goes out every 60 s while the tab is visible, and
   once when it becomes visible again; a hidden tab sends none. At zero the client asks the API
-  with one more heartbeat before it declares anything, because the two clocks may differ.
+  with one more heartbeat before it declares anything. Heartbeats the page starts by itself are
+  at least 5 s apart, whatever the answers say.
 - **Submit.** Every criterion needs a value; a required rationale needs text; rationale at most
   2000 and comment at most 4000 characters after trimming. Messages are tied to their controls
   and focus goes to the first. The `details` of a 422 use the names `scores.<criterion id>.value`,
   `scores.<criterion id>.rationale` and `comment` and land on the same controls; a detail that
   names no field of the form is shown above the buttons. Then the next item is claimed.
-- **Skip** releases the item and returns to the reviewer home. It does not claim the next item:
-  see the note on released items below.
+- **Skip** releases the item and claims the next one. The queue keeps a skipped item behind
+  every other item for that reviewer (SPEC 3.5.1), so it only comes back when nothing else is
+  left; the workspace then says so ("You skipped this item earlier…"), and skipping it a second
+  time returns to the reviewer home, which says that only skipped items are left, instead of
+  handing it out a third time.
 - **Lease expired.** A 409 `lease_expired` from a draft save, a heartbeat or a submit stops
-  saving, copies the entries to the browser and opens a dialog: "Claim again" or "Back to your
-  queue". The same item under a new assignment keeps the entries, saves them to the new
-  assignment at once and can be submitted. If another reviewer took the slot meanwhile, the
-  entries are shown read-only above whatever the claim returned, until the reviewer discards
-  them. The dialog can be closed; a notice with "Claim again" stays, and a submit asks again.
-  409 `assignment_closed` makes the client fetch the assignment: `submitted` (another tab)
-  means move on, anything else is treated as expired.
+  saving and opens a dialog: "Claim again" or "Back to your queue". The same item under a new
+  assignment keeps the entries, saves them to the new assignment at once and can be submitted.
+  If another reviewer took the slot meanwhile, the entries are shown read-only above whatever
+  the claim returned, until the reviewer discards them. The dialog can be closed; a notice with
+  "Claim again" stays, and a submit asks again. 409 `assignment_closed` makes the client fetch
+  the assignment: `submitted` (another tab) means move on, and the toast says that what was
+  entered here was not used; `released` (skipped from another tab) is told as that, with "Next
+  item"; anything else is treated as expired.
+- **Final refusals.** 404 (removed from the project), 403 (no longer a reviewer) and 409
+  `project_archived` on any call about the assignment mean that no later call can succeed.
+  Saving and heartbeats stop, an alert gives the reason, Submit and Skip are disabled, and
+  the form stays on the page with everything typed, to be copied. There is no "Claim again":
+  it could not work.
 - **History.** The reviewer home lists submitted reviews (`/assignments/mine`, "Load more");
   each opens a read-only page with the item and the scores given.
 
-### Assumptions about the review API
+### What the client relies on in the review API
 
-The Milestone 2 endpoints are in docs/SPEC.md section 3.4 but not in `docs/openapi.json` yet, so
-the contract guard cannot check the mock against them. Their shapes are declared beside the
-hooks (`src/api/hooks/queue.ts`, `assignments.ts`), marked "pending contract", for the principal
-to move into `src/api/types.ts`. Where the spec is silent the client assumes the following; each
-is cheap to change, and `contract.test.ts` fails as soon as the document names one of these
-endpoints, which is the moment to check them.
+The review endpoints are part of the contract (SPEC 3.4.2) and of `docs/openapi.json`; every
+mocked answer is checked against the document. The table the builders kept here of what the
+client assumed before the backend existed is settled; what is left is the short list of things
+the client does on purpose:
 
-| # | Endpoint | Assumption | If it is wrong |
-| - | -------- | ---------- | -------------- |
-| 1 | `GET /projects/{pid}/queue/summary` | `{available_to_me, submitted_by_me, active_assignment_id}`; `active_assignment_id` is `null` (not absent) when there is none | "Resume review" is not offered |
-| 2 | `POST /projects/{pid}/assignments/claim` | 200 with an `Assignment` (the same one when the caller already holds a claim), 204 without a body when nothing is claimable, 409 `project_not_active` outside `active`. The client never claims in a project that is not active | the error state shows the API's message |
-| 3 | `Assignment.draft` | may be `{}` or lack criteria or `comment` before the first save; the client fills the gaps | none |
-| 4 | `PUT /assignments/{aid}/draft` | body `{scores: {"<criterion id>": {value: number or null, rationale: string}}, comment: string}`, keys are criterion ids as strings; the client always sends every criterion; partial drafts are accepted (`value: null`, empty rationale); the body of the answer is not read | 422 shows "Not saved" and the message |
-| 5 | `POST /assignments/{aid}/heartbeat` | no request body; the answer may carry `lease_expires_at` (the mock answers the whole `Assignment`); without it the client assumes now + the project's `lease_minutes` | the countdown is off until the next claim |
-| 6 | `POST /assignments/{aid}/submit` | body `{scores: {"<criterion id>": {value: number, rationale: string}}, comment: string}`, text trimmed; the scores travel in the body and are not taken from the saved draft; the body of the answer is not read | submit fails with the API's message, entries kept |
-| 7 | 422 of submit and draft | `details[].field` is `scores.<criterion id>.value`, `scores.<criterion id>.rationale` or `comment`; a detail for `scores.<criterion id>` is shown on the value | the message appears above the buttons instead of on its field |
-| 8 | `POST /assignments/{aid}/release` | no body, 204; a 409 here means the item is back in the queue already and is treated as success | none |
-| 9 | `GET /projects/{pid}/assignments/mine` | `Page` of rows with at least `{id, item: {id, external_id}, submitted_at}` (a whole `Assignment` satisfies this), submitted reviews only, newest first | the list shows wrong or missing cells |
-| 10 | `GET /assignments/{aid}` | answers for every status; a submitted assignment has its scores and comment in `draft`; another reviewer's assignment is 404 | the read-only page shows "No value" |
-| 11 | 409 codes | `lease_expired` once the lease has passed, `assignment_closed` for a released, expired-and-reclaimed or submitted assignment. Either order is handled: on `assignment_closed` the client fetches the assignment to tell "submitted" from "lost" | none |
-| 12 | Clocks | `lease_expires_at` is compared with the browser's clock. A skewed clock shifts the countdown and the warning, never the outcome: the API decides, and the client asks it at zero | the warning comes early or late |
-| 13 | Released items | SPEC 3.5.1 excludes only items the reviewer has *submitted*, so an item they skipped is offered to them again by the next claim. Skip therefore goes back to the reviewer home | if the backend does exclude released items, Skip could claim the next item directly |
+- It never reads the body of a draft save or a submit: its own state is the newer one.
+- It always sends every criterion in a draft (`value: null`, empty rationale where nothing is
+  entered) although the API accepts any subset.
+- A 409 from `release` other than `project_archived` counts as done: the item is back in the
+  queue already, which is what skipping asks for.
+- A heartbeat answer without `lease_seconds_remaining` (not something the API sends; a proxy
+  that strips bodies) is read as "extended by the project's `lease_minutes` from now".
+- The 2000 and 4000 character limits count UTF-16 units in the form and code points in the
+  API, so the form is the stricter of the two for text with astral characters.
+- Signing out does not release a claimed item; its lease returns it to the queue.
 
 The mock differs from the backend in two deliberate ways: it does not compute disagreement (an
 item with all its reviews is `resolved`), and its validation messages are its own wording.
@@ -237,8 +252,10 @@ contract does: the `X-Requested-With` header, `401`/`403`/`404` by role and memb
 state conflicts, `422` with field details, and keyset pagination.
 
 The review endpoints are mocked with the claim rules of SPEC 3.5.1: leases run on the clock and
-expire, an expired or released item goes back to the pool, and submit validates like 3.5.2
-(422 with `scores.<id>.value` / `.rationale` details). To watch a lease run out, open the app
+expire, an expired or released item goes back to the pool, a skipped item comes after every
+other one for the reviewer who skipped it, a claim after an expired lease starts from the saved
+draft, an archived project refuses every write and ends its open claims, and submit validates
+like 3.5.2 (422 with `scores.<id>.value` / `.rationale` details). To watch a lease run out, open the app
 once with `?mock_lease_seconds=150` in the address: every lease the mock hands out in that tab
 then lasts 150 s (the warning shows after 30 s). `?mock_lease_seconds=0` goes back to the
 project's `lease_minutes`. Tests use `setMockLeaseSeconds` or move the fake clock.
@@ -286,10 +303,9 @@ frozen four-criterion rubric, 60 items, one import).
 
 ## The contract and the mock
 
-The contract is docs/SPEC.md sections 3.4 and 3.4.1; `src/api/types.ts` is its TypeScript form
-and holds every shape of a documented endpoint. The request and answer shapes of the Milestone 2
-review endpoints, which the document does not have yet, are declared beside their hooks and
-marked "pending contract" (see "Assumptions about the review API").
+The contract is docs/SPEC.md sections 3.4 to 3.4.2; `src/api/types.ts` is its TypeScript form
+and holds every shape of a documented endpoint, the review endpoints included. Only the
+principal changes that file and the spec.
 
 The mock cannot drift from the backend unnoticed:
 
@@ -302,15 +318,20 @@ The mock cannot drift from the backend unnoticed:
   `allowOffContractAnswers()` first. 5xx answers are exempt: anything between the browser and
   the API can produce one.
 - `src/test/contract.test.ts` proves the guard can fail and that the handlers and the document
-  cover the same endpoints; an endpoint that has no handler yet is listed there by name, and so
-  is every mocked endpoint the document does not name yet (the eight review endpoints). That
-  second list fails the test as soon as the document names one of them: from then on the guard
-  checks its answers.
-- `src/mocks/backendParity.test.ts` pins behaviour the document cannot express (blank lines in
-  an import, the codes of the 413 answers, the strict 422).
+  cover the same endpoints; an endpoint that has no handler yet is listed there by name. The
+  list of mocked endpoints the document does not name is empty and asserted to be: a handler
+  for an undocumented route fails the test.
+- `src/mocks/backendParity.test.ts` and `src/mocks/reviewParity.test.ts` pin behaviour the
+  document cannot express (blank lines in an import, the codes of the 413 answers, the strict
+  422; the order of checks on a review call, trimming on submit, 404/403 after a membership
+  change, the archived rule).
+- `src/test/m2RealBackend.test.tsx` and `src/test/realBackendContract.test.tsx` replay answers
+  recorded from the real backend through the pages.
 
 Known, deliberate differences: validation messages are worded by the mock, not copied from
-pydantic, and the mock seed is smaller (60 items, not 600).
+pydantic, and the mock seed is not the backend's: 60 items with ids `sum-NNNN` and two reviews
+per item, against 600 items `summary-NNNN` and three reviews per item. Tests are written
+against the small one; nothing in the app depends on either.
 
 Not built yet, and assigned by the principal (SPEC, Milestone 1, scope decision): the item
 detail page (`GET /projects/{pid}/items/{iid}`), in Milestone 3. It is the one documented
