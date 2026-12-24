@@ -1,8 +1,6 @@
 import { Navigate, type RouteObject } from 'react-router-dom';
 
-import { AppShell } from './components/AppShell';
 import { NotFoundPage } from './components/NotFoundPage';
-import { AccountMenu } from './features/auth/AccountMenu';
 import { LoginPage } from './features/auth/LoginPage';
 import { RequireAuth } from './features/auth/RequireAuth';
 import { ImportsPage } from './features/imports/ImportsPage';
@@ -16,8 +14,8 @@ import { ReviewDetailPage } from './features/review/ReviewDetailPage';
 import { ReviewHomePage } from './features/review/ReviewHomePage';
 import { ReviewWorkspacePage } from './features/review/ReviewWorkspacePage';
 import { RubricPage } from './features/rubric/RubricPage';
-
-const navigation = [{ to: '/projects', label: 'Projects' }];
+import { SignedInShell } from './features/users/SignedInShell';
+import { UsersPage } from './features/users/UsersPage';
 
 export const routes: RouteObject[] = [
   { path: '/login', element: <LoginPage /> },
@@ -25,7 +23,7 @@ export const routes: RouteObject[] = [
     element: <RequireAuth />,
     children: [
       {
-        element: <AppShell navigation={navigation} account={<AccountMenu />} />,
+        element: <SignedInShell />,
         children: [
           { index: true, element: <Navigate to="/projects" replace /> },
           { path: 'projects', element: <ProjectsPage /> },
@@ -44,6 +42,7 @@ export const routes: RouteObject[] = [
               { path: 'settings', element: <ProjectSettingsPage /> },
             ],
           },
+          { path: 'users', element: <UsersPage /> },
           { path: '*', element: <NotFoundPage /> },
         ],
       },

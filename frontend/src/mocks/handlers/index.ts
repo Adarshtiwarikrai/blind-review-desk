@@ -7,6 +7,7 @@ import { itemHandlers } from './items';
 import { memberHandlers } from './members';
 import { projectHandlers } from './projects';
 import { queueHandlers } from './queue';
+import { userHandlers } from './users';
 
 /** Every mock handler, used by the browser worker (dev) and the Node server (tests). */
 export const handlers = [
@@ -19,4 +20,5 @@ export const handlers = [
   ...itemHandlers,
   ...queueHandlers,
   ...assignmentHandlers,
+  ...userHandlers,
 ];

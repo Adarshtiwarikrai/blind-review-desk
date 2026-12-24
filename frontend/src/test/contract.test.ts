@@ -115,9 +115,6 @@ describe('the mock API and docs/openapi.json', () => {
     // Each of these has a screen assigned in docs/SPEC.md (Milestone 1, scope decision); the
     // handler is written with it. An endpoint missing from both lists fails here.
     const notMockedYet = [
-      'GET /api/v1/users',
-      'POST /api/v1/users',
-      'PATCH /api/v1/users/{user_id}',
       'PATCH /api/v1/projects/{pid}/criteria/{cid}',
       'GET /api/v1/projects/{pid}/items/{iid}',
     ];
