@@ -7,13 +7,13 @@ import { apiError, malformed, projectAccess, readObject, validationError } from 
 
 const KEY_PATTERN = /^[a-z][a-z0-9_]{1,30}$/;
 
-function toCriterion(stored: MockCriterion): Criterion {
+export function toCriterion(stored: MockCriterion): Criterion {
   const criterion: Partial<MockCriterion> = { ...stored };
   delete criterion.project_id;
   return criterion as Criterion;
 }
 
-function criteriaOf(projectId: number): MockCriterion[] {
+export function criteriaOf(projectId: number): MockCriterion[] {
   return db.criteria
     .filter((criterion) => criterion.project_id === projectId)
     .sort((a, b) => a.position - b.position);

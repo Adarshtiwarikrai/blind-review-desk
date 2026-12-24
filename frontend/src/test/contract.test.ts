@@ -73,18 +73,42 @@ describe('contractViolation', () => {
 });
 
 describe('the mock API and docs/openapi.json', () => {
-  const mocked = handlers.flatMap((handler) => {
+  const mockedHandlers = handlers.flatMap((handler) => {
     if (!('info' in handler) || !('path' in handler.info)) return [];
     const { method, path } = handler.info;
-    // `*/api/v1/projects/:pid` -> `/api/v1/projects/1`, which the document can then place.
-    const pathname = String(path)
-      .replace(/^\*/, '')
-      .replace(/:[^/]+/g, '1');
-    return [`${String(method)} ${templateOf(pathname) ?? `${pathname} (not in the document)`}`];
+    const route = String(path).replace(/^\*/, '');
+    // `/api/v1/projects/:pid` -> `/api/v1/projects/1`, which the document can then place.
+    const template = templateOf(route.replace(/:[^/]+/g, '1'));
+    return [
+      {
+        route: `${String(method)} ${route}`,
+        operation: `${String(method)} ${template ?? '(not in the document)'}`,
+      },
+    ];
   });
+  const mocked = mockedHandlers.map(({ operation }) => operation);
 
-  it('mocks only endpoints the backend serves', () => {
-    expect(mocked.filter((operation) => !documentedOperations().includes(operation))).toEqual([]);
+  it('mocks only endpoints the backend serves, bar those still to be documented', () => {
+    // The Milestone 2 review endpoints are in docs/SPEC.md section 3.4, and Track A adds them to
+    // the document on its own branch. Until the two branches meet, nothing validates the answers
+    // of these handlers. Once the document names one of them this test fails: take it off the
+    // list, and from then on the guard checks every mocked answer of that endpoint.
+    const notDocumentedYet = [
+      'GET /api/v1/projects/:pid/queue/summary',
+      'POST /api/v1/projects/:pid/assignments/claim',
+      'GET /api/v1/projects/:pid/assignments/mine',
+      'GET /api/v1/assignments/:aid',
+      'PUT /api/v1/assignments/:aid/draft',
+      'POST /api/v1/assignments/:aid/heartbeat',
+      'POST /api/v1/assignments/:aid/release',
+      'POST /api/v1/assignments/:aid/submit',
+    ];
+    expect(
+      mockedHandlers
+        .filter(({ operation }) => !documentedOperations().includes(operation))
+        .map(({ route }) => route)
+        .sort(),
+    ).toEqual(notDocumentedYet.sort());
   });
 
   it('mocks every endpoint the backend serves, bar the ones no screen uses yet', () => {
