@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '../client';
+import type { ApiError } from '../errors';
 import { stampReceived } from '../leaseClock';
 import type { Assignment, DraftInput, Page, ReviewSummary, SubmitInput } from '../types';
 import { projectKeys } from './projects';
@@ -9,6 +10,16 @@ import { queueKeys } from './queue';
 /** 409 codes of the assignment endpoints (spec sections 3.4 and 3.5.1). */
 export const LEASE_EXPIRED = 'lease_expired';
 export const ASSIGNMENT_CLOSED = 'assignment_closed';
+export const PROJECT_ARCHIVED = 'project_archived';
+
+/**
+ * An answer to a call on an assignment after which no later call can succeed: the caller was
+ * removed from the project (404), is no longer a reviewer in it (403), or the project was
+ * archived (409 `project_archived`). Unlike a lease that ran out, claiming again does not help.
+ */
+export function isFinalRefusal(error: ApiError): boolean {
+  return error.status === 403 || error.status === 404 || error.code === PROJECT_ARCHIVED;
+}
 
 export const assignmentKeys = {
   all: ['assignments'] as const,

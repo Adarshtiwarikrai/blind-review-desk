@@ -1,16 +1,19 @@
 import { useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { Link } from 'react-router-dom';
 
 import { isApiError, type ApiError } from '../../api/errors';
 import {
   ASSIGNMENT_CLOSED,
   fetchAssignment,
+  isFinalRefusal,
+  PROJECT_ARCHIVED,
   useReleaseAssignment,
   useSubmitAssignment,
 } from '../../api/hooks/assignments';
 import type { Assignment, Criterion, DraftScore, Project } from '../../api/types';
 import { Alert } from '../../components/Alert';
-import { Button } from '../../components/Button';
+import { Button, buttonClassName } from '../../components/Button';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { errorMessage } from '../../components/ErrorState';
 import { Field } from '../../components/Field';
@@ -111,6 +114,8 @@ export function Workspace({
   const [formError, setFormError] = useState<string | null>(null);
   // The lease on the item is over: nothing more can be saved to this assignment.
   const [leaseEnded, setLeaseEnded] = useState(false);
+  // The reviewer may no longer work on the item at all, and claiming again would not help.
+  const [gone, setGone] = useState<string | null>(null);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [claim, setClaim] = useState<{ pending: boolean; error: unknown }>({
     pending: false,
@@ -134,6 +139,7 @@ export function Workspace({
    */
   function onAssignmentRefused(error?: ApiError) {
     if (finished.current) return;
+    if (error && isFinalRefusal(error)) return onAssignmentGone(error);
     autosave.stop();
     writeBackup(storageKey, draftRef.current, false);
     const explain = () => {
@@ -153,6 +159,28 @@ export function Workspace({
       clearBackup(storageKey);
       onAlreadySubmitted(assignment);
     }, explain);
+  }
+
+  /**
+   * 403, 404 or "project archived" from any call on the assignment: it is not the reviewer's
+   * to work on any more, for good. Nothing is retried and nothing can be claimed again; the
+   * page says why, and what was typed stays on it (and in this browser) so it can be copied.
+   */
+  function onAssignmentGone(error: ApiError) {
+    if (finished.current) return;
+    autosave.stop();
+    writeBackup(storageKey, draftRef.current, false);
+    setHelpOpen(false);
+    setConfirmingSkip(false);
+    setRecoveryOpen(false);
+    setFormError(null);
+    setGone(
+      error.code === PROJECT_ARCHIVED
+        ? 'This project was archived.'
+        : error.status === 403
+          ? 'You are no longer a reviewer in this project.'
+          : 'You are no longer a member of this project.',
+    );
   }
 
   function claimAgain() {
@@ -194,7 +222,7 @@ export function Workspace({
     saved,
     backupKey: storageKey,
     onRefused: (error) => {
-      if (error.status === 409) onAssignmentRefused(error);
+      if (error.status === 409 || isFinalRefusal(error)) onAssignmentRefused(error);
       // Focus stays where the reviewer is typing: the message appears on the field instead.
       else if (!finished.current) showServerErrors(error, 'The draft was not saved:', false);
     },
@@ -202,8 +230,9 @@ export function Workspace({
   const lease = useLease({
     assignment,
     leaseMinutes: project.lease_minutes,
-    paused: leaseEnded || submit.isPending || release.isPending,
+    paused: leaseEnded || gone !== null || submit.isPending || release.isPending,
     onRefused: onAssignmentRefused,
+    onGone: onAssignmentGone,
   });
 
   async function extendLease() {
@@ -291,7 +320,7 @@ export function Workspace({
   // --- Submit and skip --------------------------------------------------------------------------
 
   function submitReview() {
-    if (submit.isPending || release.isPending || finished.current) return;
+    if (submit.isPending || release.isPending || finished.current || gone !== null) return;
     if (leaseEnded) {
       setRecoveryOpen(true);
       return;
@@ -318,7 +347,7 @@ export function Workspace({
           onSubmitted(assignment);
         },
         onError: (error) => {
-          if (isApiError(error) && error.status === 409) {
+          if (isApiError(error) && (error.status === 409 || isFinalRefusal(error))) {
             onAssignmentRefused(error);
             return;
           }
@@ -336,7 +365,7 @@ export function Workspace({
   }
 
   function requestSkip() {
-    if (submit.isPending || release.isPending || finished.current) return;
+    if (submit.isPending || release.isPending || finished.current || gone !== null) return;
     if (isEmptyDraft(draft)) skip();
     else setConfirmingSkip(true);
   }
@@ -353,6 +382,7 @@ export function Workspace({
     release.mutate(assignment.id, {
       onSuccess: done,
       onError: (error) => {
+        if (isApiError(error) && isFinalRefusal(error)) return onAssignmentGone(error);
         if (isApiError(error) && error.status === 409) return done();
         autosave.resume();
         if (!confirmingSkip) {
@@ -412,12 +442,23 @@ export function Workspace({
         </div>
         <LeaseTimer
           expiresAt={lease.expiresAt}
-          ended={leaseEnded}
+          ended={leaseEnded || gone !== null}
           extending={lease.extending}
           onExtend={() => void extendLease()}
           onElapsed={() => void confirmLeaseEnd()}
         />
-        {leaseEnded && (
+        {gone !== null && (
+          <Alert tone="error" role="alert" className={styles.expired}>
+            <span>
+              {gone} Nothing more can be saved or submitted for this item. What you entered is still
+              shown below, so that you can copy it.
+            </span>
+            <Link className={buttonClassName('secondary', 'sm')} to="/projects">
+              Back to your projects
+            </Link>
+          </Alert>
+        )}
+        {leaseEnded && gone === null && (
           <Alert tone="warning" className={styles.expired}>
             <span>
               Your time on this item ran out. What you entered is kept, but it cannot be saved or
@@ -499,13 +540,19 @@ export function Workspace({
               {formError}
             </Alert>
           )}
-          <Button aria-keyshortcuts="S" loading={release.isPending} onClick={requestSkip}>
+          <Button
+            aria-keyshortcuts="S"
+            loading={release.isPending}
+            disabled={gone !== null}
+            onClick={requestSkip}
+          >
             Skip
           </Button>
           <Button
             variant="primary"
             aria-keyshortcuts="Control+Enter Meta+Enter"
             loading={submit.isPending}
+            disabled={gone !== null}
             onClick={submitReview}
           >
             Submit and next

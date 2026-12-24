@@ -6,8 +6,8 @@
  * 422 details, its 404 for a reviewer who left the project, a clock that disagrees with the
  * browser's) and pin what the page does with it.
  *
- * `it.fails` cases assert the correct behaviour for a defect of the M2 integration report
- * (`M2-D<n>`); they turn red when the defect is fixed: make them plain `it` then.
+ * The cases named `M2-D<n>` were written as `it.fails` for the defects of the M2 integration
+ * report; the defects are fixed and they are ordinary tests of the fixed behaviour now.
  */
 import { act, screen, within } from '@testing-library/react';
 import { getResponse, http, HttpResponse } from 'msw';
@@ -22,6 +22,7 @@ import { recordRequests } from '../features/review/testing/requests';
 import {
   advance,
   criterion,
+  expectAccessible,
   fakeClockUser,
   idle,
   installWorkspaceClock,
@@ -53,6 +54,15 @@ const radio = (group: string, name: string) =>
   within(criterion(group)).getByRole('radio', { name });
 const rationale = (group: string) =>
   screen.getByRole('textbox', { name: `Rationale for ${group}` });
+
+/** An owner takes rita off the project while she is reviewing. */
+function removeRita() {
+  const index = db.members.findIndex(
+    (member) => member.project_id === ACTIVE_PROJECT_ID && member.user_id === db.sessionUserId,
+  );
+  if (index < 0) throw new Error('Expected rita to be a member');
+  db.members.splice(index, 1);
+}
 
 /** What the mock, which answers as the backend does, says to this request. */
 async function mockAnswer(request: Request): Promise<Response> {
@@ -136,7 +146,10 @@ describe('answers worded by the real backend', () => {
     await user.keyboard('{Control>}{Enter}{/Control}');
     await idle(requests);
 
-    expect(screen.getByRole('alert')).toHaveTextContent(/Not submitted: Not found\./);
+    // Not "Not submitted: Not found.", which says nothing: why, and what happens to the work.
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'You are no longer a member of this project. Nothing more can be saved or submitted',
+    );
     expect(radio('Accuracy', '4')).toBeChecked();
     expect(rationale('Overall verdict')).toHaveValue('Needs a second source.');
   });
@@ -329,20 +342,99 @@ describe('M2 defects', () => {
     expect(heartbeats()).toHaveLength(2);
   });
 
-  it.fails(
-    'M2-D4: a draft the API refuses for good (404: no longer a member) is not reported as "Offline, will retry"',
-    async () => {
-      server.use(
-        http.put('*/api/v1/assignments/:aid/draft', () => envelope(404, 'not_found', 'Not found.')),
-      );
-      const { user } = await openWorkspace();
+  it('M2-D4: a draft the API refuses for good (404: no longer a member) is not reported as "Offline, will retry"', async () => {
+    const { user } = await openWorkspace();
+    await user.keyboard('4r');
+    await user.keyboard('Names the wrong minister.{Escape}');
+    await advance(AUTOSAVE_DEBOUNCE_MS);
+    await idle(requests);
+    removeRita();
 
-      await user.keyboard('4');
-      await advance(AUTOSAVE_DEBOUNCE_MS);
-      await idle(requests);
-      expect(draftSaves()).toHaveLength(1);
+    await user.keyboard('j3');
+    await advance(AUTOSAVE_DEBOUNCE_MS);
+    await idle(requests);
+    expect(draftSaves()).toHaveLength(2);
 
-      expect(saveStatus()).not.toHaveTextContent('Offline, will retry');
-    },
-  );
+    expect(saveStatus()).not.toHaveTextContent('Offline, will retry');
+    expect(saveStatus()).toHaveTextContent('Not saved');
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('You are no longer a member of this project.');
+    expect(alert).toHaveTextContent('Nothing more can be saved or submitted for this item.');
+    expect(within(alert).getByRole('link', { name: 'Back to your projects' })).toHaveAttribute(
+      'href',
+      '/projects',
+    );
+    // What was typed is still on the page, to be copied.
+    expect(radio('Accuracy', '4')).toBeChecked();
+    expect(rationale('Accuracy')).toHaveValue('Names the wrong minister.');
+    expect(radio('Coverage', '3')).toBeChecked();
+    // Nothing is retried, however long the page stays open: no draft save, no heartbeat.
+    await advance(5 * MINUTE);
+    await idle(requests);
+    expect(draftSaves()).toHaveLength(2);
+    expect(heartbeats()).toHaveLength(0);
+    // Not the "your time ran out, claim again" dialog: claiming again cannot work.
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Claim again' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submit and next' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Skip' })).toBeDisabled();
+    // The shortcuts for submit and skip are off too.
+    await user.keyboard('{Escape}{Control>}{Enter}{/Control}s');
+    await idle(requests);
+    expect(requests.to('POST', /\/(submit|release)$/)).toHaveLength(0);
+  });
+
+  it('M2-D4: a heartbeat answered 403 (no longer a reviewer) ends the session with the reason', async () => {
+    await openWorkspace();
+    const membership = db.members.find(
+      (member) => member.project_id === ACTIVE_PROJECT_ID && member.user_id === db.sessionUserId,
+    );
+    if (!membership) throw new Error('Expected rita to be a member');
+    membership.role = 'adjudicator';
+
+    await advance(HEARTBEAT_MS);
+    await idle(requests);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'You are no longer a reviewer in this project.',
+    );
+    await advance(5 * MINUTE);
+    await idle(requests);
+    expect(heartbeats()).toHaveLength(1);
+    expect(timeLeft()).toHaveTextContent('none');
+  });
+
+  it('M2-D4: a submit into a project archived meanwhile says so and keeps the review on the page', async () => {
+    const { user } = await openWorkspace();
+    await user.keyboard(COMPLETE);
+    const project = db.projects.find((candidate) => candidate.id === ACTIVE_PROJECT_ID);
+    if (!project) throw new Error('Missing the active fixture project');
+    project.status = 'archived';
+
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await idle(requests);
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('This project was archived.');
+    expect(radio('Accuracy', '4')).toBeChecked();
+    expect(rationale('Overall verdict')).toHaveValue('Needs a second source.');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submit and next' })).toBeDisabled();
+    // The copy in this browser stays: the server keeps the saved draft, this keeps the rest.
+    expect(window.localStorage.getItem('kd.review-draft.4.7')).toContain('Needs a second source.');
+    await expectAccessible(document.body);
+  });
+
+  it('M2-D4: skipping an item the reviewer may no longer touch says so instead of moving on', async () => {
+    const { user } = await openWorkspace();
+    removeRita();
+
+    await user.keyboard('s');
+    await idle(requests);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'You are no longer a member of this project.',
+    );
+    expect(requests.to('POST', /\/assignments\/claim$/)).toHaveLength(1);
+  });
 });
